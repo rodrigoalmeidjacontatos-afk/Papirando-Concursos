@@ -49,6 +49,16 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
     }
   });
 
+  const [espessuraBorracha, setEspessuraBorracha] = useState(() => {
+    try {
+      const salvo = localStorage.getItem('papirando_lousa_espessura_borracha');
+      const num = Number(salvo);
+      return (num >= 6 && num <= 60) ? num : 20;
+    } catch (e) {
+      return 20;
+    }
+  });
+
   const espessuraMarcaTexto = 18; // largura ideal para grifar linha de texto
 
   const [opacidadeMarcaTexto, setOpacidadeMarcaTexto] = useState(() => {
@@ -77,6 +87,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
   const [temDesenho, setTemDesenho] = useState(false);
   const [borrachaAtivaViaBotao, setBorrachaAtivaViaBotao] = useState(false);
   const [linhaRetaAtiva, setLinhaRetaAtiva] = useState(false);
+  const [cursorBorrachaPos, setCursorBorrachaPos] = useState(null); // Indicador visual em tempo real do tamanho da borracha
   
   const isDrawing = useRef(false);
   const startClientPos = useRef({ x: 0, y: 0 });
@@ -113,6 +124,12 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
       localStorage.setItem('papirando_lousa_espessura', String(espessuraCaneta));
     } catch (e) {}
   }, [espessuraCaneta]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('papirando_lousa_espessura_borracha', String(espessuraBorracha));
+    } catch (e) {}
+  }, [espessuraBorracha]);
 
   useEffect(() => {
     try {
@@ -354,6 +371,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
     pointsRef.current = [pos];
 
     if (modoEfetivo === 'borracha') {
+      setCursorBorrachaPos(pos);
       const mainCanvas = mainCanvasRef.current;
       if (!mainCanvas) return;
       const ctx = mainCanvas.getContext('2d');
@@ -362,7 +380,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
       ctx.save();
       ctx.globalCompositeOperation = 'destination-out';
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, 22, 0, Math.PI * 2);
+      ctx.arc(pos.x, pos.y, espessuraBorracha / 2, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
       eraserChangedDuringStrokeRef.current = true;
@@ -492,7 +510,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
       ctx.globalCompositeOperation = 'destination-out';
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.lineWidth = 32;
+      ctx.lineWidth = espessuraBorracha;
 
       for (let i = 0; i < eventos.length; i++) {
         const pos = getCoordenadas(eventos[i]);
@@ -504,6 +522,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
       }
       ctx.restore();
       eraserChangedDuringStrokeRef.current = true;
+      setCursorBorrachaPos(lastPos.current);
     } else {
       for (let i = 0; i < eventos.length; i++) {
         const pos = getCoordenadas(eventos[i]);
@@ -648,6 +667,18 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
 
     pointsRef.current = [];
     isSnappedRef.current = false;
+  };
+
+  const handlePointerMoveCanvas = (e) => {
+    const isSPenButton = verificarBotaoSPen(e);
+    const modoEfetivo = (isSPenButton || modo === 'borracha') ? 'borracha' : modo;
+    if (modoEfetivo === 'borracha') {
+      const pos = getCoordenadas(e);
+      setCursorBorrachaPos(pos);
+    } else if (cursorBorrachaPos) {
+      setCursorBorrachaPos(null);
+    }
+    desenhar(e);
   };
 
   const desfazer = () => {
@@ -817,6 +848,33 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
             🧹 {borrachaAtivaViaBotao ? 'Borracha (S-Pen)' : 'Borracha'}
           </button>
 
+          {/* Controle de Tamanho da Borracha */}
+          {(modo === 'borracha' || borrachaAtivaViaBotao) && (
+            <div 
+              style={{ display: 'flex', alignItems: 'center', gap: '5px', padding: '0 6px', backgroundColor: 'rgba(255, 82, 82, 0.12)', border: '1px solid rgba(255, 82, 82, 0.35)', borderRadius: '12px' }}
+              title="Tamanho da Borracha (6px fina a 60px grossa)"
+            >
+              <span style={{ fontSize: '11px', color: '#FF5252' }}>📏</span>
+              <input
+                type="range"
+                min="6"
+                max="60"
+                step="2"
+                value={espessuraBorracha}
+                onChange={(e) => setEspessuraBorracha(Number(e.target.value))}
+                style={{
+                  width: '50px',
+                  accentColor: '#FF5252',
+                  cursor: 'pointer',
+                  height: '4px'
+                }}
+              />
+              <span style={{ fontSize: '11px', color: '#FF5252', fontWeight: 'bold', minWidth: '28px' }}>
+                {espessuraBorracha}px
+              </span>
+            </div>
+          )}
+
           <div style={{ width: '1px', height: '18px', backgroundColor: '#555' }} />
 
           {/* Paleta de Cores */}
@@ -970,14 +1028,38 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
           }}
         />
 
+        {/* INDICADOR VISUAL DO TAMANHO DA BORRACHA (Círculo guia em tempo real) */}
+        {ativo && cursorBorrachaPos && (modo === 'borracha' || borrachaAtivaViaBotao) && (
+          <div
+            style={{
+              position: 'absolute',
+              left: `${cursorBorrachaPos.x}px`,
+              top: `${cursorBorrachaPos.y}px`,
+              width: `${espessuraBorracha}px`,
+              height: `${espessuraBorracha}px`,
+              transform: 'translate(-50%, -50%)',
+              borderRadius: '50%',
+              border: '2px solid rgba(255, 82, 82, 0.9)',
+              backgroundColor: 'rgba(255, 82, 82, 0.22)',
+              boxShadow: '0 0 8px rgba(255, 82, 82, 0.5), inset 0 0 4px rgba(0,0,0,0.3)',
+              pointerEvents: 'none',
+              zIndex: 35,
+              transition: 'width 0.08s, height 0.08s'
+            }}
+          />
+        )}
+
         {/* CANVAS TEMPORÁRIO (TRAÇO ATIVO COM INTERAÇÃO DO USUÁRIO) */}
         <canvas
           ref={tempCanvasRef}
           onPointerDown={iniciarDesenho}
-          onPointerMove={desenhar}
+          onPointerMove={handlePointerMoveCanvas}
           onPointerUp={pararDesenho}
           onPointerCancel={pararDesenho}
-          onPointerLeave={pararDesenho}
+          onPointerLeave={(e) => {
+            setCursorBorrachaPos(null);
+            pararDesenho(e);
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();
