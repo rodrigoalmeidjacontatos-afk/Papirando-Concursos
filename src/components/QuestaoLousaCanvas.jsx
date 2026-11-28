@@ -355,9 +355,12 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
       activePointerIdRef.current = e.pointerId;
     } catch (err) {}
 
-    // Se havia uma seleção de laço aberta e o usuário tocou fora dela, fixa ela automaticamente no canvas
+    // Se havia uma seleção de laço aberta e o usuário tocou fora dela, apenas fixa e desmarca (comportamento tradicional)
     if (selecaoLaco) {
       confirmarSelecaoLaco();
+      if (modo === 'laco') {
+        return;
+      }
     }
 
     isDrawing.current = true;
@@ -417,15 +420,14 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // Desenho do contorno do Laço / Seleção Livre
+    // Desenho do contorno do Laço / Seleção Livre (tracejado fino limpo, sem preenchimento piscando)
     if (modoEfetivo === 'laco') {
       if (pts.length > 1) {
         ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = 1.0;
-        ctx.setLineDash([6, 4]);
-        ctx.strokeStyle = '#2196F3';
-        ctx.lineWidth = 2;
-        ctx.fillStyle = 'rgba(33, 150, 243, 0.1)';
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = '#38BDF8';
+        ctx.lineWidth = 1.5;
 
         ctx.beginPath();
         ctx.moveTo(pts[0].x, pts[0].y);
@@ -433,10 +435,6 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
           ctx.lineTo(pts[i].x, pts[i].y);
         }
         ctx.stroke();
-        if (pts.length > 4) {
-          ctx.closePath();
-          ctx.fill();
-        }
       }
       ctx.restore();
       return;
@@ -641,6 +639,25 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
     }
   }, [ativo, selecaoLaco, confirmarSelecaoLaco]);
 
+  // Atalhos de teclado tradicionais quando há seleção ativa (Delete/Backspace exclui, Esc cancela, Enter fixa)
+  useEffect(() => {
+    if (!ativo || !selecaoLaco) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        excluirSelecaoLaco();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelarSelecaoLaco();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        confirmarSelecaoLaco();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [ativo, selecaoLaco, excluirSelecaoLaco, cancelarSelecaoLaco, confirmarSelecaoLaco]);
+
   // Troca de ferramenta confirmando eventual seleção aberta do Laço
   const trocarModo = (novoModo) => {
     if (selecaoLaco) {
@@ -810,8 +827,8 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
     window.addEventListener('pointercancel', onUp);
   };
 
-  // Puxar alça do canto para aumentar ou diminuir proporcionalmente
-  const iniciarRedimensionarSelecao = (e) => {
+  // Puxar qualquer uma das 4 alças dos cantos ('tl' | 'tr' | 'bl' | 'br') para aumentar ou diminuir proporcionalmente
+  const iniciarRedimensionarSelecao = (e, corner = 'br') => {
     if (!selecaoLaco) return;
     e.stopPropagation();
     e.preventDefault();
@@ -820,26 +837,38 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
     resizeStartRef.current = {
       clientX: e.clientX,
       clientY: e.clientY,
+      origX: selecaoLaco.x,
+      origY: selecaoLaco.y,
       origW: selecaoLaco.width,
       origH: selecaoLaco.height,
-      aspectRatio: selecaoLaco.width / Math.max(1, selecaoLaco.height)
+      aspectRatio: selecaoLaco.width / Math.max(1, selecaoLaco.height),
+      corner
     };
+
+    const signX = (corner === 'tr' || corner === 'br') ? 1 : -1;
+    const signY = (corner === 'bl' || corner === 'br') ? 1 : -1;
 
     const onMove = (ev) => {
       ev.preventDefault();
-      const { clientX, clientY, origW, origH, aspectRatio } = resizeStartRef.current;
-      const dx = ev.clientX - clientX;
-      const dy = ev.clientY - clientY;
+      const { clientX, clientY, origX, origY, origW, origH, aspectRatio } = resizeStartRef.current;
+      const dx = (ev.clientX - clientX) * signX;
+      const dy = (ev.clientY - clientY) * signY;
       const diagLen2 = Math.max(1, origW * origW + origH * origH);
       const deltaScale = (dx * origW + dy * origH) / diagLen2;
-      const minScale = 18 / Math.max(1, Math.min(origW, origH));
+      const minScale = 16 / Math.max(1, Math.min(origW, origH));
       const scale = Math.max(minScale, Math.min(5, 1 + deltaScale));
 
-      const newW = Math.max(18, Math.round(origW * scale));
-      const newH = Math.max(18, Math.round(newW / aspectRatio));
+      const newW = Math.max(16, Math.round(origW * scale));
+      const newH = Math.max(16, Math.round(newW / aspectRatio));
+
+      // Mantém o canto oposto ancorado fixo no lugar
+      const newX = signX < 0 ? Math.round(origX + (origW - newW)) : origX;
+      const newY = signY < 0 ? Math.round(origY + (origH - newH)) : origY;
 
       setSelecaoLaco(prev => prev ? ({
         ...prev,
+        x: newX,
+        y: newY,
         width: newW,
         height: newH
       }) : null);
@@ -1195,13 +1224,18 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
             style={{
               ...toolBtnStyle,
               backgroundColor: modo === 'laco' && !borrachaAtivaViaBotao ? '#152538' : 'transparent',
-              borderColor: modo === 'laco' && !borrachaAtivaViaBotao ? '#2196F3' : 'transparent',
-              color: modo === 'laco' && !borrachaAtivaViaBotao ? '#64B5F6' : '#AAA',
-              boxShadow: modo === 'laco' && !borrachaAtivaViaBotao ? '0 0 10px rgba(33, 150, 243, 0.4)' : 'none'
+              borderColor: modo === 'laco' && !borrachaAtivaViaBotao ? '#38BDF8' : 'transparent',
+              color: modo === 'laco' && !borrachaAtivaViaBotao ? '#38BDF8' : '#AAA',
+              boxShadow: modo === 'laco' && !borrachaAtivaViaBotao ? '0 0 10px rgba(56, 189, 248, 0.35)' : 'none'
             }}
-            title="Laço / Seleção Livre: contorne o que escreveu para mover, aumentar ou diminuir"
+            title="Seleção Livre (Laço): circule para mover, aumentar ou diminuir"
           >
-            ➿ Laço
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M7 22a5 5 0 0 1-2-4" />
+              <path d="M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1" strokeDasharray="3 3" />
+              <circle cx="5" cy="18" r="2" />
+            </svg>
+            Laço
           </button>
 
           <div style={{ width: '1px', height: '18px', backgroundColor: '#555' }} />
@@ -1381,7 +1415,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
           />
         )}
 
-        {/* CAIXA INTERATIVA DO LAÇO (MOVER E REDIMENSIONAR LIVREMENTE) */}
+        {/* CAIXA DE SELEÇÃO TRADICIONAL (TRANSPARENTE, 4 CANTOS DE REDIMENSIONAMENTO, TOCAR FORA FIXA) */}
         {ativo && selecaoLaco && (
           <div
             onPointerDown={iniciarArrastoSelecao}
@@ -1392,14 +1426,12 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
               width: `${selecaoLaco.width}px`,
               height: `${selecaoLaco.height}px`,
               zIndex: 50,
-              border: '2px dashed #2196F3',
-              borderRadius: '6px',
-              backgroundColor: 'rgba(33, 150, 243, 0.06)',
-              boxShadow: '0 0 16px rgba(33, 150, 243, 0.4)',
+              border: '1.5px dashed #38BDF8',
+              backgroundColor: 'transparent',
               touchAction: 'none',
               userSelect: 'none',
               WebkitUserSelect: 'none',
-              cursor: isDraggingSelecao ? 'grabbing' : 'grab'
+              cursor: isDraggingSelecao ? 'grabbing' : 'move'
             }}
           >
             <img
@@ -1414,100 +1446,69 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
               }}
             />
 
-            {/* Barra de ações rápidas da seleção */}
-            <div
+            {/* Ícone discreto de lixeira para apagar seleção (tocar fora já fixa naturalmente) */}
+            <button
               onPointerDown={(e) => e.stopPropagation()}
+              onClick={excluirSelecaoLaco}
               style={{
                 position: 'absolute',
-                ...(selecaoLaco.y < 46 ? { bottom: '-40px' } : { top: '-40px' }),
-                left: '50%',
-                transform: 'translateX(-50%)',
-                display: 'flex',
-                gap: '6px',
-                backgroundColor: '#1E1E26F2',
-                border: '1px solid #2196F3',
-                borderRadius: '20px',
-                padding: '4px 8px',
-                boxShadow: '0 4px 14px rgba(0,0,0,0.65)',
-                whiteSpace: 'nowrap',
-                zIndex: 55
-              }}
-            >
-              <button
-                onClick={confirmarSelecaoLaco}
-                style={{
-                  background: '#2E7D32',
-                  border: 'none',
-                  color: '#FFF',
-                  borderRadius: '12px',
-                  padding: '3px 9px',
-                  fontSize: '11px',
-                  cursor: 'pointer',
-                  fontWeight: 'bold'
-                }}
-                title="Fixar anotação nesta posição e tamanho"
-              >
-                ✓ Fixar
-              </button>
-              <button
-                onClick={cancelarSelecaoLaco}
-                style={{
-                  background: '#3A3A4A',
-                  border: 'none',
-                  color: '#EEE',
-                  borderRadius: '12px',
-                  padding: '3px 8px',
-                  fontSize: '11px',
-                  cursor: 'pointer'
-                }}
-                title="Cancelar e voltar à posição original"
-              >
-                ✕
-              </button>
-              <button
-                onClick={excluirSelecaoLaco}
-                style={{
-                  background: 'rgba(244, 67, 54, 0.25)',
-                  border: '1px solid #f44336',
-                  color: '#ff7961',
-                  borderRadius: '12px',
-                  padding: '3px 8px',
-                  fontSize: '11px',
-                  cursor: 'pointer'
-                }}
-                title="Apagar esta seleção"
-              >
-                🗑️
-              </button>
-            </div>
-
-            {/* Alça do canto inferior direito para aumentar/diminuir */}
-            <div
-              onPointerDown={iniciarRedimensionarSelecao}
-              style={{
-                position: 'absolute',
-                right: '-12px',
-                bottom: '-12px',
-                width: '26px',
-                height: '26px',
+                ...(selecaoLaco.y < 34 ? { bottom: '-32px' } : { top: '-32px' }),
+                right: '0px',
+                background: '#1E1E26EE',
+                border: '1px solid rgba(255, 82, 82, 0.5)',
+                color: '#FF5252',
                 borderRadius: '50%',
-                backgroundColor: '#2196F3',
-                border: '2px solid #FFF',
+                width: '24px',
+                height: '24px',
+                fontSize: '12px',
+                cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#FFF',
-                fontSize: '13px',
-                fontWeight: 'bold',
-                cursor: 'nwse-resize',
-                boxShadow: '0 2px 8px rgba(0,0,0,0.65)',
-                touchAction: 'none',
+                boxShadow: '0 2px 8px rgba(0,0,0,0.5)',
                 zIndex: 55
               }}
-              title="Arraste para aumentar ou diminuir"
+              title="Apagar seleção (toque fora da caixa para fixar)"
             >
-              ⤡
-            </div>
+              🗑️
+            </button>
+
+            {/* 4 Alças tradicionais nos 4 cantos (aumentar/diminuir mantendo proporção) */}
+            {[
+              { id: 'tl', pos: { top: '-12px', left: '-12px' }, cursor: 'nwse-resize' },
+              { id: 'tr', pos: { top: '-12px', right: '-12px' }, cursor: 'nesw-resize' },
+              { id: 'bl', pos: { bottom: '-12px', left: '-12px' }, cursor: 'nesw-resize' },
+              { id: 'br', pos: { bottom: '-12px', right: '-12px' }, cursor: 'nwse-resize' }
+            ].map(handle => (
+              <div
+                key={handle.id}
+                onPointerDown={(e) => iniciarRedimensionarSelecao(e, handle.id)}
+                style={{
+                  position: 'absolute',
+                  ...handle.pos,
+                  width: '24px',
+                  height: '24px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: handle.cursor,
+                  touchAction: 'none',
+                  zIndex: 55
+                }}
+                title="Arraste para aumentar ou diminuir"
+              >
+                <div
+                  style={{
+                    width: '12px',
+                    height: '12px',
+                    borderRadius: '50%',
+                    backgroundColor: '#FFF',
+                    border: '2px solid #2196F3',
+                    boxShadow: '0 1px 4px rgba(0,0,0,0.6)'
+                  }}
+                />
+              </div>
+            ))}
           </div>
         )}
 
