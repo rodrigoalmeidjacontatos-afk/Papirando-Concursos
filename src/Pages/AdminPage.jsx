@@ -93,6 +93,7 @@ function AdminPage() {
   const [editandoCategoria, setEditandoCategoria] = useState(null);
   const [editandoDisciplina, setEditandoDisciplina] = useState(null);
   const [editandoModulo, setEditandoModulo] = useState(null);
+  const [modalMoverModulo, setModalMoverModulo] = useState(null); // { origemDiscId, origemPrepId, modulosSelecionados: [], destinoPrepId, destinoDiscId, movendo: false }
 
   // ========== DOCUMENTOS ==========
   const [documentos, setDocumentos] = useState([]);
@@ -1331,17 +1332,123 @@ function AdminPage() {
 
   const saveEditModulo = async () => {
     if (!editandoModulo.nome) return alert('Preencha o nome');
+    const targetDiscId = editandoModulo.disciplinaId || editandoModulo.disciplina_id;
+    const moduloOriginal = modulos.find(m => m.id === editandoModulo.id);
+    const discMudou = moduloOriginal && (moduloOriginal.disciplinaId || moduloOriginal.disciplina_id) !== targetDiscId;
+    const novaOrdem = discMudou ? (getModulosPorDisciplina(targetDiscId).length + 1) : editandoModulo.ordem;
+
     const dbUpdate = {
       id: editandoModulo.id,
       nome: editandoModulo.nome,
-      disciplina_id: editandoModulo.disciplinaId || editandoModulo.disciplina_id
+      disciplina_id: targetDiscId,
+      ...(discMudou ? { ordem: novaOrdem } : {})
     };
     const { error } = await supabase.from('modulos').update(dbUpdate).eq('id', editandoModulo.id);
     if (!error) {
-      setModulos(modulos.map(m => m.id === editandoModulo.id ? editandoModulo : m));
+      const atualizado = {
+        ...editandoModulo,
+        disciplinaId: targetDiscId,
+        disciplina_id: targetDiscId,
+        ...(discMudou ? { ordem: novaOrdem } : {})
+      };
+      setModulos(modulos.map(m => m.id === editandoModulo.id ? atualizado : m));
       setEditandoModulo(null);
     } else {
-      alert('Erro ao editar módulo');
+      alert('Erro ao editar módulo: ' + error.message);
+    }
+  };
+
+  const abrirModalMoverModulo = (origemDiscId, origemPrepId, moduloInicialId = null) => {
+    const modsOrigem = getModulosPorDisciplina(origemDiscId);
+    const selecionados = moduloInicialId
+      ? [moduloInicialId]
+      : modsOrigem.map(m => m.id);
+    setModalMoverModulo({
+      origemDiscId,
+      origemPrepId,
+      modulosSelecionados: selecionados,
+      destinoPrepId: origemPrepId,
+      destinoDiscId: '',
+      movendo: false
+    });
+  };
+
+  const confirmarMoverModulos = async () => {
+    if (!modalMoverModulo) return;
+    const { origemDiscId, origemPrepId, modulosSelecionados, destinoPrepId, destinoDiscId } = modalMoverModulo;
+    if (!modulosSelecionados || modulosSelecionados.length === 0) {
+      return alert('Selecione pelo menos um módulo para mover.');
+    }
+    if (!destinoDiscId) {
+      return alert('Selecione a disciplina de destino.');
+    }
+    if (destinoDiscId === origemDiscId) {
+      return alert('A disciplina de destino deve ser diferente da disciplina atual.');
+    }
+
+    setModalMoverModulo(prev => ({ ...prev, movendo: true }));
+    try {
+      let ordemBase = getModulosPorDisciplina(destinoDiscId).length + 1;
+      const novasOrdens = {};
+      modulosSelecionados.forEach(modId => {
+        novasOrdens[modId] = ordemBase++;
+      });
+
+      const results = await Promise.all(
+        modulosSelecionados.map(modId =>
+          supabase
+            .from('modulos')
+            .update({ disciplina_id: destinoDiscId, ordem: novasOrdens[modId] })
+            .eq('id', modId)
+        )
+      );
+      const err = results.find(r => r.error);
+      if (err) throw err.error;
+
+      // Se moveu para outro preparatório, atualiza vínculos desse módulo também
+      if (destinoPrepId && origemPrepId && destinoPrepId !== origemPrepId) {
+        await Promise.all(
+          modulosSelecionados.map(modId =>
+            supabase
+              .from('vinculos')
+              .update({ preparatorio_id: destinoPrepId })
+              .eq('preparatorio_id', origemPrepId)
+              .eq('modulo_id', modId)
+          )
+        );
+        setVinculos(prev => {
+          const next = { ...prev };
+          Object.keys(next).forEach(carrId => {
+            const origPrep = next[carrId]?.[origemPrepId];
+            if (!origPrep?.modulos) return;
+            modulosSelecionados.forEach(modId => {
+              if (origPrep.modulos[modId]) {
+                if (!next[carrId][destinoPrepId]) next[carrId][destinoPrepId] = { modulos: {} };
+                if (!next[carrId][destinoPrepId].modulos) next[carrId][destinoPrepId].modulos = {};
+                next[carrId][destinoPrepId].modulos[modId] = origPrep.modulos[modId];
+                delete origPrep.modulos[modId];
+              }
+            });
+          });
+          return next;
+        });
+      }
+
+      const selecionadosSet = new Set(modulosSelecionados);
+      setModulos(prev =>
+        prev.map(m =>
+          selecionadosSet.has(m.id)
+            ? { ...m, disciplinaId: destinoDiscId, disciplina_id: destinoDiscId, ordem: novasOrdens[m.id] }
+            : m
+        )
+      );
+
+      setModalMoverModulo(null);
+      alert(`✅ ${modulosSelecionados.length} módulo(s) movido(s) com sucesso com todas as suas aulas!`);
+    } catch (e) {
+      console.error('Erro ao mover módulo(s):', e);
+      alert('Erro ao mover módulo(s): ' + (e.message || e));
+      setModalMoverModulo(prev => prev ? { ...prev, movendo: false } : null);
     }
   };
 
@@ -2875,6 +2982,13 @@ function AdminPage() {
                                       <span style={{...styles.treeName, fontSize: '16px'}}>{disc.nome}</span>
                                       <span style={styles.treeCount}>{modsDaDisc.length} módulos</span>
                                       <div style={{display: 'flex', gap: '4px'}}>
+                                        {modsDaDisc.length > 0 && (
+                                          <button
+                                            style={{...styles.editButtonSmall, backgroundColor: '#6A1B9A', color: '#fff'}}
+                                            onClick={(e) => { e.stopPropagation(); abrirModalMoverModulo(disc.id, prep.id, null); }}
+                                            title="Mover módulos desta disciplina para outra disciplina"
+                                          >⇄ Mover Módulos</button>
+                                        )}
                                         <button style={styles.editButtonSmall} onClick={(e) => { e.stopPropagation(); setEditandoDisciplina(disc); }}>Editar</button>
                                         <button style={styles.deleteButtonSmall} onClick={(e) => { e.stopPropagation(); removeDisciplina(disc.id); }}>Excluir</button>
                                         {/[^\w_]/.test(disc.id) && (
@@ -2920,8 +3034,18 @@ function AdminPage() {
                                           <div style={styles.treeSubSubHeader} onClick={() => setExpandedModulo(isModExpanded ? null : mod.id)}>
                                             <span style={{cursor: 'grab', fontSize: '16px', color: '#888'}}>☰</span>
                                             {editandoModulo?.id === mod.id ? (
-                                              <div style={{...styles.addForm, flex: 1, gap: '4px'}} onClick={e => e.stopPropagation()}>
-                                                <input style={styles.inputSmall} placeholder="Nome do Módulo" value={editandoModulo.nome} onChange={e => setEditandoModulo({...editandoModulo, nome: e.target.value})} />
+                                              <div style={{...styles.addForm, flex: 1, gap: '6px', marginBottom: 0}} onClick={e => e.stopPropagation()}>
+                                                <input style={{...styles.inputSmall, flex: 1, minWidth: '160px'}} placeholder="Nome do Módulo" value={editandoModulo.nome} onChange={e => setEditandoModulo({...editandoModulo, nome: e.target.value})} />
+                                                <select
+                                                  style={{...styles.inputSmall, maxWidth: '220px', cursor: 'pointer'}}
+                                                  value={editandoModulo.disciplinaId || editandoModulo.disciplina_id || ''}
+                                                  onChange={e => setEditandoModulo({...editandoModulo, disciplinaId: e.target.value, disciplina_id: e.target.value})}
+                                                  title="Alterar disciplina deste módulo"
+                                                >
+                                                  {discDoPrep.map(d => (
+                                                    <option key={d.id} value={d.id}>{d.nome}</option>
+                                                  ))}
+                                                </select>
                                                 <button style={styles.saveButtonSmall} onClick={saveEditModulo}>✓</button>
                                                 <button style={styles.cancelButtonSmall} onClick={() => setEditandoModulo(null)}>X</button>
                                               </div>
@@ -2949,6 +3073,11 @@ function AdminPage() {
                                                     <option value="premium">🔒 Premium</option>
                                                     <option value="admin">🔴 Admin</option>
                                                   </select>
+                                                  <button
+                                                    style={{...styles.editButtonSmall, backgroundColor: '#8E24AA', color: '#FFF'}}
+                                                    onClick={(e) => { e.stopPropagation(); abrirModalMoverModulo(disc.id, prep.id, mod.id); }}
+                                                    title="Mover este módulo (e todas as suas aulas) para outra disciplina"
+                                                  >⇄ Mover</button>
                                                   <button style={styles.editButtonSmall} onClick={(e) => { e.stopPropagation(); setEditandoModulo(mod); }}>Editar</button>
                                                   <button style={styles.deleteButtonSmall} onClick={(e) => { e.stopPropagation(); removeModulo(mod.id); }}>Excluir</button>
                                                 </div>
@@ -3103,6 +3232,185 @@ function AdminPage() {
                   })()}
                 </div>
               )}
+
+              {/* MODAL MOVER MÓDULO(S) ENTRE DISCIPLINAS */}
+              {modalMoverModulo && (() => {
+                const modsOrigem = getModulosPorDisciplina(modalMoverModulo.origemDiscId);
+                const discsDestino = getDisciplinasPorPrep(modalMoverModulo.destinoPrepId)
+                  .filter(d => d.id !== modalMoverModulo.origemDiscId);
+                const discOrigemObj = disciplinas.find(d => d.id === modalMoverModulo.origemDiscId);
+                const todosMarcados = modsOrigem.length > 0 && modalMoverModulo.modulosSelecionados.length === modsOrigem.length;
+
+                return (
+                  <div
+                    style={{
+                      position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+                      backgroundColor: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(4px)',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      zIndex: 9999, padding: '20px'
+                    }}
+                    onClick={() => !modalMoverModulo.movendo && setModalMoverModulo(null)}
+                  >
+                    <div
+                      style={{
+                        backgroundColor: '#1E1E24', border: '1px solid #8E24AA',
+                        borderRadius: '14px', width: '100%', maxWidth: '560px',
+                        padding: '24px', color: '#FFF', boxShadow: '0 20px 50px rgba(0,0,0,0.75)',
+                        maxHeight: '90vh', display: 'flex', flexDirection: 'column', gap: '16px'
+                      }}
+                      onClick={e => e.stopPropagation()}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <h3 style={{ margin: 0, fontSize: '18px', color: '#E1BEE7' }}>
+                          ⇄ Mover Módulo(s) de Disciplina
+                        </h3>
+                        <button
+                          onClick={() => !modalMoverModulo.movendo && setModalMoverModulo(null)}
+                          style={{ background: 'none', border: 'none', color: '#999', fontSize: '20px', cursor: 'pointer' }}
+                        >✕</button>
+                      </div>
+
+                      <div style={{ fontSize: '13px', color: '#BBB', backgroundColor: 'rgba(255,255,255,0.04)', padding: '10px 12px', borderRadius: '8px', border: '1px solid #333' }}>
+                        Disciplina atual: <strong style={{ color: '#FFF' }}>{discOrigemObj?.nome || '?'}</strong>
+                        <div style={{ fontSize: '11px', color: '#81C784', marginTop: '4px' }}>
+                          ✓ Todas as aulas, PDFs e vínculos serão preservados automaticamente.
+                        </div>
+                      </div>
+
+                      {/* Seleção de 1 ou vários módulos */}
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                          <span style={{ fontSize: '13px', fontWeight: '600', color: '#DDD' }}>
+                            Módulos a mover ({modalMoverModulo.modulosSelecionados.length} selecionado(s)):
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setModalMoverModulo(prev => ({
+                              ...prev,
+                              modulosSelecionados: todosMarcados ? [] : modsOrigem.map(m => m.id)
+                            }))}
+                            style={{ background: 'none', border: 'none', color: '#CE93D8', fontSize: '12px', cursor: 'pointer', fontWeight: '600' }}
+                          >
+                            {todosMarcados ? 'Desmarcar Todos' : 'Selecionar Todos'}
+                          </button>
+                        </div>
+                        <div style={{
+                          maxHeight: '190px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px',
+                          backgroundColor: '#141419', padding: '10px', borderRadius: '8px', border: '1px solid #2F2F3A'
+                        }}>
+                          {modsOrigem.map(m => {
+                            const marcado = modalMoverModulo.modulosSelecionados.includes(m.id);
+                            const qtdAulas = getAulasPorModulo(m.id).length;
+                            return (
+                              <label
+                                key={m.id}
+                                style={{
+                                  display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 10px',
+                                  borderRadius: '6px', cursor: 'pointer',
+                                  backgroundColor: marcado ? 'rgba(142, 36, 170, 0.22)' : '#1E1E24',
+                                  border: `1px solid ${marcado ? '#AB47BC' : '#2C2C35'}`
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={marcado}
+                                  onChange={() => setModalMoverModulo(prev => ({
+                                    ...prev,
+                                    modulosSelecionados: marcado
+                                      ? prev.modulosSelecionados.filter(id => id !== m.id)
+                                      : [...prev.modulosSelecionados, m.id]
+                                  }))}
+                                  style={{ accentColor: '#AB47BC', cursor: 'pointer' }}
+                                />
+                                <span style={{ flex: 1, fontSize: '13px', fontWeight: '500', color: '#FFF' }}>
+                                  📁 {m.nome}
+                                </span>
+                                <span style={{ fontSize: '11px', color: '#9CA3AF' }}>
+                                  {qtdAulas} aula(s)
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Preparatório de Destino */}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <label style={{ fontSize: '12px', color: '#BBB', fontWeight: '600' }}>
+                          Preparatório de Destino:
+                        </label>
+                        <select
+                          style={{ ...styles.select, backgroundColor: '#141419', color: '#FFF', border: '1px solid #444', padding: '10px' }}
+                          value={modalMoverModulo.destinoPrepId}
+                          onChange={e => setModalMoverModulo(prev => ({
+                            ...prev,
+                            destinoPrepId: e.target.value,
+                            destinoDiscId: ''
+                          }))}
+                        >
+                          {preparatorios.map(p => (
+                            <option key={p.id} value={p.id}>
+                              {p.nome}{p.id === modalMoverModulo.origemPrepId ? ' (Preparatório Atual)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Disciplina de Destino */}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <label style={{ fontSize: '12px', color: '#81C784', fontWeight: '600' }}>
+                          Para (Disciplina Correta / Destino):
+                        </label>
+                        <select
+                          style={{ ...styles.select, backgroundColor: '#141419', color: '#FFF', border: '1px solid #555', padding: '10px' }}
+                          value={modalMoverModulo.destinoDiscId}
+                          onChange={e => setModalMoverModulo(prev => ({ ...prev, destinoDiscId: e.target.value }))}
+                        >
+                          <option value="">Selecione a disciplina de destino...</option>
+                          {discsDestino.map(d => (
+                            <option key={d.id} value={d.id}>
+                              {d.nome} ({getModulosPorDisciplina(d.id).length} módulos)
+                            </option>
+                          ))}
+                        </select>
+                        {discsDestino.length === 0 && (
+                          <span style={{ fontSize: '11px', color: '#FFB74D' }}>
+                            Nenhuma outra disciplina cadastrada neste preparatório. Crie a disciplina de destino primeiro.
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Botões */}
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px' }}>
+                        <button
+                          type="button"
+                          disabled={modalMoverModulo.movendo}
+                          onClick={() => setModalMoverModulo(null)}
+                          style={{
+                            padding: '10px 18px', borderRadius: '8px', border: '1px solid #444',
+                            backgroundColor: 'transparent', color: '#DDD', cursor: 'pointer', fontWeight: '600'
+                          }}
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={modalMoverModulo.movendo || !modalMoverModulo.destinoDiscId || modalMoverModulo.modulosSelecionados.length === 0}
+                          onClick={confirmarMoverModulos}
+                          style={{
+                            padding: '10px 20px', borderRadius: '8px', border: 'none',
+                            backgroundColor: (!modalMoverModulo.destinoDiscId || modalMoverModulo.modulosSelecionados.length === 0) ? '#444' : '#8E24AA',
+                            color: '#FFF', cursor: (!modalMoverModulo.destinoDiscId || modalMoverModulo.modulosSelecionados.length === 0) ? 'not-allowed' : 'pointer',
+                            fontWeight: 'bold'
+                          }}
+                        >
+                          {modalMoverModulo.movendo ? 'Movendo...' : `Confirmar e Mover (${modalMoverModulo.modulosSelecionados.length})`}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
