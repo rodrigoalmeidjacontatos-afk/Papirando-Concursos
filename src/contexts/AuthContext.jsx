@@ -39,6 +39,15 @@ export function AuthProvider({ children }) {
     }
   });
   const [dataExpiracao, setDataExpiracao] = useState(null);
+  // Abas liberadas individualmente para o usuário (independe do plano)
+  const [abasLiberadas, setAbasLiberadas] = useState(() => {
+    try {
+      const cached = localStorage.getItem('papirando_abas_cache');
+      return cached ? JSON.parse(cached) : [];
+    } catch (e) {
+      return [];
+    }
+  });
   const [authLoading, setAuthLoading] = useState(() => {
     try {
       const hasSbSession = Object.keys(localStorage).some(k => k.startsWith('sb-') && k.endsWith('-auth-token'));
@@ -118,6 +127,14 @@ export function AuthProvider({ children }) {
     }
     if (!Array.isArray(liberados)) liberados = [];
 
+    // Abas liberadas individualmente para o usuário
+    let abasLib = profile.abas_liberadas || [];
+    if (typeof abasLib === 'string') {
+      try { abasLib = JSON.parse(abasLib); }
+      catch (e) { abasLib = []; }
+    }
+    if (!Array.isArray(abasLib)) abasLib = [];
+
     const nomeFinal = profile.display_name || userEmail.split('@')[0] || 'Aluno';
 
     const ehAdmin = !!profile.is_admin;
@@ -131,6 +148,11 @@ export function AuthProvider({ children }) {
       const nextJson = JSON.stringify(liberados || []);
       return prevJson === nextJson ? prev : liberados;
     });
+    setAbasLiberadas(prev => {
+      const prevJson = JSON.stringify(prev || []);
+      const nextJson = JSON.stringify(abasLib || []);
+      return prevJson === nextJson ? prev : abasLib;
+    });
     setAvatarUrl(prev => (prev === (profile.avatar_url || null) ? prev : (profile.avatar_url || null)));
     setIsAdmin(prev => (prev === ehAdmin ? prev : ehAdmin));
     setAuthLoading(prev => (prev === false ? prev : false));
@@ -139,6 +161,7 @@ export function AuthProvider({ children }) {
       localStorage.setItem('papirando_plano_cache', planoEfetivo);
       localStorage.setItem('papirando_nome_cache', nomeFinal);
       localStorage.setItem('papirando_preps_cache', JSON.stringify(liberados));
+      localStorage.setItem('papirando_abas_cache', JSON.stringify(abasLib));
       if (profile.avatar_url) localStorage.setItem('papirando_avatar_cache', profile.avatar_url);
     } catch (e) {}
   }, []);
@@ -185,7 +208,7 @@ export function AuthProvider({ children }) {
         const res = await fetchWithTimeout(
           supabase
             .from('profiles')
-            .select('id, email, plano, plano_anterior, avatar_url, display_name, data_expiracao, preparatorios_liberados, is_admin')
+            .select('id, email, plano, plano_anterior, avatar_url, display_name, data_expiracao, preparatorios_liberados, abas_liberadas, is_admin')
             .eq('id', userObj.id)
             .maybeSingle(),
           5000
@@ -205,7 +228,7 @@ export function AuthProvider({ children }) {
             const retry = await fetchWithTimeout(
               supabase
                 .from('profiles')
-                .select('id, email, plano, plano_anterior, avatar_url, display_name, data_expiracao, preparatorios_liberados, is_admin')
+                .select('id, email, plano, plano_anterior, avatar_url, display_name, data_expiracao, preparatorios_liberados, abas_liberadas, is_admin')
                 .eq('id', userObj.id)
                 .maybeSingle(),
               5000
@@ -224,7 +247,7 @@ export function AuthProvider({ children }) {
           const resEmail = await fetchWithTimeout(
             supabase
               .from('profiles')
-              .select('id, email, plano, plano_anterior, avatar_url, display_name, data_expiracao, preparatorios_liberados, is_admin')
+              .select('id, email, plano, plano_anterior, avatar_url, display_name, data_expiracao, preparatorios_liberados, abas_liberadas, is_admin')
               .eq('email', userEmail)
               .maybeSingle(),
             5000
@@ -308,6 +331,7 @@ export function AuthProvider({ children }) {
         setIsAdmin(false);
         setPlanoUsuario('basico');
         setPreparatoriosLiberados([]);
+        setAbasLiberadas([]);
         setDataExpiracao(null);
         setAvatarUrl(null);
         setAuthLoading(false);
@@ -315,6 +339,7 @@ export function AuthProvider({ children }) {
           localStorage.removeItem('papirando_plano_cache');
           localStorage.removeItem('papirando_nome_cache');
           localStorage.removeItem('papirando_preps_cache');
+          localStorage.removeItem('papirando_abas_cache');
         } catch (e) {}
       }
     });
@@ -469,6 +494,7 @@ export function AuthProvider({ children }) {
       setIsAdmin(false);
       setPlanoUsuario('basico');
       setPreparatoriosLiberados([]);
+      setAbasLiberadas([]);
       setDataExpiracao(null);
       setAvatarUrl(null);
       setAuthLoading(false);
@@ -493,6 +519,7 @@ export function AuthProvider({ children }) {
     avatarUrl,
     isAdmin,
     preparatoriosLiberados,
+    abasLiberadas,
     dataExpiracao,
     authLoading,
     // Setters expostos para páginas que precisam atualizar dados (ex: Home ao trocar avatar)

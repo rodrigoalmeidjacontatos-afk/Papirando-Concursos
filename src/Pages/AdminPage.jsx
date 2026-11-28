@@ -133,7 +133,7 @@ function AdminPage() {
     
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, email, nome, display_name, created_at, plano, plano_anterior, data_expiracao, preparatorios_liberados, is_admin') 
+      .select('id, email, nome, display_name, created_at, plano, plano_anterior, data_expiracao, preparatorios_liberados, abas_liberadas, is_admin') 
       .order('created_at', { ascending: false });
     
     if (error) {
@@ -401,6 +401,36 @@ function AdminPage() {
       setUsuarios(backupUsuarios);
       alert('❌ Erro ao atualizar: ' + error.message);
     }
+  };
+
+  // ========== ABAS LIBERADAS INDIVIDUALMENTE POR USUÁRIO ==========
+  const ABAS_DISPONIVEIS = [
+    { key: 'documentos', label: '📄 Documentos' },
+    { key: 'evolucao', label: '📈 Evolução' },
+    { key: 'questoes', label: '📝 Questões' },
+    { key: 'desempenho_questoes', label: '📊 Desempenho' },
+  ];
+
+  const atualizarAbasLiberadas = async (userId, novasAbas) => {
+    const backup = [...usuarios];
+    setUsuarios(prev => prev.map(u => u.id === userId ? { ...u, abas_liberadas: novasAbas } : u));
+    const { error } = await supabase.from('profiles').update({ abas_liberadas: novasAbas }).eq('id', userId);
+    if (error) {
+      setUsuarios(backup);
+      alert('❌ Erro ao salvar abas: ' + error.message);
+    }
+  };
+
+  const toggleAbaUsuario = (userId, abaKey) => {
+    const usuario = usuarios.find(u => u.id === userId);
+    if (!usuario) return;
+    let atuais = Array.isArray(usuario.abas_liberadas) ? [...usuario.abas_liberadas] : [];
+    if (atuais.includes(abaKey)) {
+      atuais = atuais.filter(a => a !== abaKey);
+    } else {
+      atuais.push(abaKey);
+    }
+    atualizarAbasLiberadas(userId, atuais);
   };
 
   const abrirGerenciarAcesso = (usuario) => {
@@ -4234,13 +4264,14 @@ function AdminPage() {
                         <th style={{padding: '12px', color: '#AAA', fontWeight: '500'}}>Aluno</th>
                         <th style={{padding: '12px', color: '#AAA', fontWeight: '500'}}>Status do Acesso</th>
                         <th style={{padding: '12px', color: '#AAA', fontWeight: '500'}}>Validade do Acesso</th>
+                        <th style={{padding: '12px', color: '#AAA', fontWeight: '500'}}>Abas Extras</th>
                         <th style={{padding: '12px', color: '#AAA', fontWeight: '500'}}>Cursos & Ações</th>
                       </tr>
                     </thead>
                     <tbody>
                       {usuariosFiltrados.length === 0 ? (
                         <tr>
-                          <td colSpan="4" style={{padding: '20px', textAlign: 'center', color: '#888'}}>
+                          <td colSpan="5" style={{padding: '20px', textAlign: 'center', color: '#888'}}>
                             Nenhum usuário encontrado.
                           </td>
                         </tr>
@@ -4360,6 +4391,55 @@ function AdminPage() {
                                   </button>
                                 )}
                               </div>
+                            </div>
+                          </td>
+
+                          {/* ABAS LIBERADAS INDIVIDUALMENTE */}
+                          <td style={{padding: '16px 12px', verticalAlign: 'top'}}>
+                            <div style={{display: 'flex', flexDirection: 'column', gap: '5px', minWidth: '170px'}}>
+                              <span style={{fontSize: '10px', color: '#888', marginBottom: '2px', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '0.5px'}}>
+                                Abas extras
+                              </span>
+                              {ABAS_DISPONIVEIS.map(aba => {
+                                const abasUser = Array.isArray(u.abas_liberadas) ? u.abas_liberadas : [];
+                                const ativa = abasUser.includes(aba.key);
+                                return (
+                                  <button
+                                    key={aba.key}
+                                    onClick={() => toggleAbaUsuario(u.id, aba.key)}
+                                    title={ativa ? `Remover acesso à aba "${aba.label}"` : `Liberar aba "${aba.label}" para este usuário`}
+                                    style={{
+                                      display: 'flex', alignItems: 'center', gap: '6px',
+                                      backgroundColor: ativa ? 'rgba(76, 175, 80, 0.15)' : 'transparent',
+                                      border: `1px solid ${ativa ? '#4CAF50' : '#333'}`,
+                                      color: ativa ? '#81C784' : '#666',
+                                      borderRadius: '6px',
+                                      padding: '3px 8px',
+                                      fontSize: '11px',
+                                      cursor: 'pointer',
+                                      textAlign: 'left',
+                                      transition: 'all 0.15s',
+                                    }}
+                                  >
+                                    <span style={{fontSize: '9px', color: ativa ? '#4CAF50' : '#444'}}>
+                                      {ativa ? '✓' : '○'}
+                                    </span>
+                                    {aba.label}
+                                  </button>
+                                );
+                              })}
+                              {(() => {
+                                const abasUser = Array.isArray(u.abas_liberadas) ? u.abas_liberadas : [];
+                                return abasUser.length > 0 ? (
+                                  <span style={{fontSize: '9px', color: '#4CAF50', marginTop: '2px'}}>
+                                    {abasUser.length} aba(s) extra(s) liberada(s)
+                                  </span>
+                                ) : (
+                                  <span style={{fontSize: '9px', color: '#555', marginTop: '2px'}}>
+                                    Nenhuma aba extra
+                                  </span>
+                                );
+                              })()}
                             </div>
                           </td>
 

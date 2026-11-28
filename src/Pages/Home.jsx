@@ -10,7 +10,7 @@ function Home() {
   const navigate = useNavigate();
 
   // Auth vem do contexto global — sem re-verificar a cada montagem
-  const { user, userName, setUserName, planoUsuario, dataExpiracao, avatarUrl, setAvatarUrl, authLoading, isAdmin: authIsAdmin, handleLogout: contextHandleLogout } = useAuth();
+  const { user, userName, setUserName, planoUsuario, dataExpiracao, avatarUrl, setAvatarUrl, authLoading, isAdmin: authIsAdmin, handleLogout: contextHandleLogout, abasLiberadas } = useAuth();
 
   const [categorias, setCategorias] = useState(() => {
     try {
@@ -858,18 +858,20 @@ function Home() {
             if (p === 'medio' || p === 'intermediario') return 2;
             return 1;
           };
-          const podeVerAba = (abaConfig) => {
+          const podeVerAba = (abaConfig, abaKey) => {
             if (isAdmin) return true; // Admin tem acesso irrestrito
             if (!abaConfig?.ativo) return false;
             if (abaConfig.plano === 'admin') return false; // Se a aba for exclusiva para admin e não for admin, bloqueia
+            // Liberação individual por usuário (sobrepõe o plano mínimo)
+            if (abaKey && Array.isArray(abasLiberadas) && abasLiberadas.includes(abaKey)) return true;
             if (!abaConfig.plano || abaConfig.plano === 'livre' || abaConfig.plano === 'basico') return true;
             return getPlanLevel(planoUsuario) >= getPlanLevel(abaConfig.plano);
           };
 
-          const showEvolucao = podeVerAba(configAbas.evolucao);
-          const showDocumentos = podeVerAba(configAbas.documentos);
-          const showQuestoes = podeVerAba(configAbas.questoes);
-          const showDesempenhoQuestoes = podeVerAba(configAbas.desempenho_questoes);
+          const showEvolucao = podeVerAba(configAbas.evolucao, 'evolucao');
+          const showDocumentos = podeVerAba(configAbas.documentos, 'documentos');
+          const showQuestoes = podeVerAba(configAbas.questoes, 'questoes');
+          const showDesempenhoQuestoes = podeVerAba(configAbas.desempenho_questoes, 'desempenho_questoes');
 
           return (
             <div className="tab-container" style={{
