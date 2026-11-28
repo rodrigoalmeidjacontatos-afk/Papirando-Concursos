@@ -36,6 +36,8 @@ function AdminPage() {
   const [buscaUsuario, setBuscaUsuario] = useState('');
   const [carregandoUsuarios, setCarregandoUsuarios] = useState(false);
   const [novosUsuariosBadge, setNovosUsuariosBadge] = useState(0);
+  // Data manual temporária por usuário — evita salvar ao navegar pelo seletor de data
+  const [datasManual, setDatasManual] = useState({});
   
   // ========== MÉTRICAS DE NEGÓCIO (NOVO) ==========
   const [metricasNegocio, setMetricasNegocio] = useState({
@@ -4318,21 +4320,45 @@ function AdminPage() {
                                   🚫 Bloquear
                                 </button>
                               </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px', flexWrap: 'wrap' }}>
                                 <span style={{ fontSize: '11px', color: '#888' }}>Data manual:</span>
                                 <input 
                                    type="date" 
+                                   value={datasManual[u.id] || ''}
                                    style={{backgroundColor: '#222', border: '1px solid #444', color: '#FFF', fontSize: '11px', padding: '2px 6px', borderRadius: '4px'}}
                                    onChange={(e) => {
-                                     const val = e.target.value;
-                                     if (val) {
-                                       const [ano, mes, dia] = val.split('-');
-                                       const d = new Date(Number(ano), Number(mes) - 1, Number(dia), 23, 59, 59);
-                                       const diffDias = Math.ceil((d - new Date()) / (1000 * 60 * 60 * 24));
-                                       atualizarExpiracao(u.id, Math.max(1, diffDias));
-                                     }
+                                     // Apenas armazena o valor localmente — NÃO salva ainda
+                                     setDatasManual(prev => ({ ...prev, [u.id]: e.target.value }));
                                    }}
                                 />
+                                {datasManual[u.id] && (
+                                  <button
+                                    onClick={() => {
+                                      const val = datasManual[u.id];
+                                      if (val) {
+                                        const [ano, mes, dia] = val.split('-');
+                                        const d = new Date(Number(ano), Number(mes) - 1, Number(dia), 23, 59, 59);
+                                        const diffDias = Math.ceil((d - new Date()) / (1000 * 60 * 60 * 24));
+                                        atualizarExpiracao(u.id, Math.max(1, diffDias));
+                                        // Limpa o campo após salvar
+                                        setDatasManual(prev => { const n = {...prev}; delete n[u.id]; return n; });
+                                      }
+                                    }}
+                                    style={{
+                                      backgroundColor: '#2e7d32',
+                                      border: '1px solid #43a047',
+                                      color: '#fff',
+                                      fontSize: '11px',
+                                      padding: '2px 8px',
+                                      borderRadius: '4px',
+                                      cursor: 'pointer',
+                                      fontWeight: 'bold'
+                                    }}
+                                    title="Confirmar e salvar a data"
+                                  >
+                                    ✓ Aplicar
+                                  </button>
+                                )}
                               </div>
                             </div>
                           </td>
