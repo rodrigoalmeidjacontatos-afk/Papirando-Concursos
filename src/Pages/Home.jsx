@@ -53,10 +53,10 @@ function Home() {
   const [prepsAtualizados, setPrepsAtualizados] = useState([]);
   const [docsNovos, setDocsNovos] = useState([]);
   const [configAbas, setConfigAbas] = useState({
-    documentos: { ativo: true, plano: 'basico' },
-    evolucao: { ativo: true, plano: 'basico' },
-    questoes: { ativo: true, plano: 'basico' },
-    desempenho_questoes: { ativo: true, plano: 'basico' }
+    documentos:          { ativo: true, plano: 'basico', label: '📄 Documentos' },
+    evolucao:            { ativo: true, plano: 'basico', label: '📈 Evolução' },
+    questoes:            { ativo: true, plano: 'basico', label: '📝 Questões' },
+    desempenho_questoes: { ativo: true, plano: 'basico', label: '📊 Desempenho' },
   });
 
   const [estatisticasEstudo, setEstatisticasEstudo] = useState({
@@ -189,7 +189,20 @@ function Home() {
         const sysConfig = catData.find(c => c.id === 'sys_config_abas');
         if (sysConfig && sysConfig.nome) {
           try {
-            setConfigAbas(JSON.parse(sysConfig.nome));
+            const parsed = JSON.parse(sysConfig.nome);
+            const labelsDefault = {
+              documentos:          '📄 Documentos',
+              evolucao:            '📈 Evolução',
+              questoes:            '📝 Questões',
+              desempenho_questoes: '📊 Desempenho',
+            };
+            const merged = Object.fromEntries(
+              Object.entries(parsed).map(([key, cfg]) => [
+                key,
+                { ...cfg, label: cfg.label || labelsDefault[key] || key }
+              ])
+            );
+            setConfigAbas(merged);
           } catch(e){}
         }
 

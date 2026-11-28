@@ -104,11 +104,14 @@ function AdminPage() {
 
   // ========== CONFIGURAÇÃO DE ABAS ==========
   const [configAbas, setConfigAbas] = useState({
-    documentos: { ativo: true, plano: 'basico' },
-    evolucao: { ativo: true, plano: 'basico' },
-    questoes: { ativo: true, plano: 'basico' },
-    desempenho_questoes: { ativo: true, plano: 'basico' }
+    documentos:          { ativo: true, plano: 'basico', label: '📄 Documentos' },
+    evolucao:            { ativo: true, plano: 'basico', label: '📈 Evolução' },
+    questoes:            { ativo: true, plano: 'basico', label: '📝 Questões' },
+    desempenho_questoes: { ativo: true, plano: 'basico', label: '📊 Desempenho' },
   });
+  const [novaAbaKey, setNovaAbaKey] = useState('');
+  const [novaAbaLabel, setNovaAbaLabel] = useState('');
+  const [novaAbaPlano, setNovaAbaPlano] = useState('basico');
 
   // ========== CONFIGURAÇÃO DE MÉTRICAS DE DESEMPENHO ==========
   const [configMetricas, setConfigMetricas] = useState([
@@ -404,12 +407,10 @@ function AdminPage() {
   };
 
   // ========== ABAS LIBERADAS INDIVIDUALMENTE POR USUÁRIO ==========
-  const ABAS_DISPONIVEIS = [
-    { key: 'documentos', label: '📄 Documentos' },
-    { key: 'evolucao', label: '📈 Evolução' },
-    { key: 'questoes', label: '📝 Questões' },
-    { key: 'desempenho_questoes', label: '📊 Desempenho' },
-  ];
+  // Derivado dinamicamente do configAbas — qualquer nova aba criada aparece automaticamente aqui
+  const ABAS_DISPONIVEIS = Object.entries(configAbas)
+    .filter(([, cfg]) => cfg.ativo !== false) // inclui abas ativas (ou sem definição)
+    .map(([key, cfg]) => ({ key, label: cfg.label || key }));
 
   const atualizarAbasLiberadas = async (userId, novasAbas) => {
     const backup = [...usuarios];
@@ -703,7 +704,21 @@ function AdminPage() {
           const sysConfig = cat.find(c => c.id === 'sys_config_abas');
           if (sysConfig && sysConfig.nome) {
             try {
-               setConfigAbas(JSON.parse(sysConfig.nome));
+              const parsed = JSON.parse(sysConfig.nome);
+              // Labels padrão como fallback para abas antigas salvas sem label
+              const labelsDefault = {
+                documentos:          '📄 Documentos',
+                evolucao:            '📈 Evolução',
+                questoes:            '📝 Questões',
+                desempenho_questoes: '📊 Desempenho',
+              };
+              const merged = Object.fromEntries(
+                Object.entries(parsed).map(([key, cfg]) => [
+                  key,
+                  { ...cfg, label: cfg.label || labelsDefault[key] || key }
+                ])
+              );
+              setConfigAbas(merged);
             } catch(e) {}
           }
           const sysConfigMetricas = cat.find(c => c.id === 'sys_config_metricas');
@@ -2334,85 +2349,142 @@ function AdminPage() {
 
           {activeMenu === 'config_abas' && (
             <div>
-              <h2 style={{color: '#fff', marginBottom: 20}}>Gerenciar Abas do Site</h2>
-              
-              <div style={styles.formCard}>
-                <h3 style={{color: '#F5F5F5', marginBottom: '15px'}}>Aba: Documentos</h3>
-                <div style={{display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap'}}>
-                  <label style={{display: 'flex', alignItems: 'center', gap: '8px', color: '#FFF', cursor: 'pointer'}}>
-                    <input 
-                      type="checkbox" 
-                      checked={configAbas.documentos?.ativo ?? true}
-                      onChange={e => setConfigAbas({...configAbas, documentos: {...configAbas.documentos, ativo: e.target.checked}})}
-                      style={{width: '18px', height: '18px'}}
-                    />
-                    Aba Ativa (Visível)
-                  </label>
-                  
-                  <div style={{display: 'flex', alignItems: 'center', gap: '8px'}}>
-                    <span style={{color: '#AAA'}}>Plano Mínimo:</span>
-                    <select 
-                      style={styles.select}
-                      value={configAbas.documentos?.plano || 'basico'}
-                      onChange={e => setConfigAbas({...configAbas, documentos: {...configAbas.documentos, plano: e.target.value}})}
-                    >
-                      <option value="basico">🟢 Básico (Todos)</option>
-                      <option value="medio">🔵 Médio</option>
-                      <option value="premium">🟡 Premium</option>
-                      <option value="admin">🔴 Admin (Apenas Admins)</option>
-                    </select>
-                  </div>
+              <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: '10px'}}>
+                <div>
+                  <h2 style={{color: '#fff', margin: 0}}>Gerenciar Abas do Site</h2>
+                  <p style={{color: '#888', fontSize: '13px', margin: '4px 0 0 0'}}>
+                    Todas as abas ativas aparecem automaticamente no controle individual de cada usuário.
+                  </p>
                 </div>
               </div>
 
-              <div style={{...styles.formCard, marginTop: '20px'}}>
-                <h3 style={{color: '#F5F5F5', marginBottom: '15px'}}>Aba: Minha Evolução</h3>
-                <div style={{display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap'}}>
-                  <label style={{display: 'flex', alignItems: 'center', gap: '8px', color: '#FFF', cursor: 'pointer'}}>
-                    <input 
-                      type="checkbox" 
-                      checked={configAbas.evolucao?.ativo ?? true}
-                      onChange={e => setConfigAbas({...configAbas, evolucao: {...configAbas.evolucao, ativo: e.target.checked}})}
-                      style={{width: '18px', height: '18px'}}
-                    />
-                    Aba Ativa (Visível)
-                  </label>
-                  
-                  <div style={{display: 'flex', alignItems: 'center', gap: '8px'}}>
-                    <span style={{color: '#AAA'}}>Plano Mínimo:</span>
-                    <select 
-                      style={styles.select}
-                      value={configAbas.evolucao?.plano || 'basico'}
-                      onChange={e => setConfigAbas({...configAbas, evolucao: {...configAbas.evolucao, plano: e.target.value}})}
-                    >
-                      <option value="basico">🟢 Básico (Todos)</option>
-                      <option value="medio">🔵 Médio</option>
-                      <option value="premium">🟡 Premium</option>
-                      <option value="admin">🔴 Admin (Apenas Admins)</option>
-                    </select>
-                  </div>
-                </div>
+              {/* LISTA DINÂMICA DE ABAS */}
+              <div style={{display: 'flex', flexDirection: 'column', gap: '15px'}}>
+                {Object.entries(configAbas).map(([key, cfg]) => {
+                  const ehPadrao = ['documentos', 'evolucao', 'questoes', 'desempenho_questoes'].includes(key);
+                  return (
+                    <div key={key} style={styles.formCard}>
+                      <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '10px'}}>
+                        <div style={{display: 'flex', alignItems: 'center', gap: '10px'}}>
+                          <span style={{fontSize: '18px'}}>{cfg.label?.split(' ')[0] || '📁'}</span>
+                          <input 
+                            type="text"
+                            value={cfg.label || key}
+                            onChange={e => {
+                              const novoLabel = e.target.value;
+                              setConfigAbas(prev => ({
+                                ...prev,
+                                [key]: { ...prev[key], label: novoLabel }
+                              }));
+                            }}
+                            style={{
+                              ...styles.input,
+                              width: '260px',
+                              fontWeight: 'bold',
+                              fontSize: '14px',
+                              padding: '6px 10px'
+                            }}
+                            placeholder="Nome / Emoji da Aba"
+                          />
+                          <span style={{color: '#666', fontSize: '11px', fontFamily: 'monospace'}}>
+                            (ID: {key})
+                          </span>
+                        </div>
+
+                        {!ehPadrao && (
+                          <button
+                            onClick={() => {
+                              if (window.confirm(`Deseja remover a aba personalizada "${cfg.label || key}"?`)) {
+                                setConfigAbas(prev => {
+                                  const novo = { ...prev };
+                                  delete novo[key];
+                                  return novo;
+                                });
+                              }
+                            }}
+                            style={{
+                              ...styles.smallButton,
+                              backgroundColor: 'rgba(244, 67, 54, 0.2)',
+                              border: '1px solid #f44336',
+                              color: '#ff7961',
+                              padding: '4px 8px',
+                              fontSize: '11px'
+                            }}
+                            title="Excluir esta aba personalizada"
+                          >
+                            🗑️ Remover Aba
+                          </button>
+                        )}
+                      </div>
+
+                      <div style={{display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap'}}>
+                        <label style={{display: 'flex', alignItems: 'center', gap: '8px', color: '#FFF', cursor: 'pointer'}}>
+                          <input 
+                            type="checkbox" 
+                            checked={cfg.ativo ?? true}
+                            onChange={e => setConfigAbas({
+                              ...configAbas, 
+                              [key]: { ...configAbas[key], ativo: e.target.checked }
+                            })}
+                            style={{width: '18px', height: '18px'}}
+                          />
+                          Aba Ativa (Visível)
+                        </label>
+                        
+                        <div style={{display: 'flex', alignItems: 'center', gap: '8px'}}>
+                          <span style={{color: '#AAA'}}>Plano Mínimo Geral:</span>
+                          <select 
+                            style={styles.select}
+                            value={cfg.plano || 'basico'}
+                            onChange={e => setConfigAbas({
+                              ...configAbas, 
+                              [key]: { ...configAbas[key], plano: e.target.value }
+                            })}
+                          >
+                            <option value="basico">🟢 Básico (Todos)</option>
+                            <option value="medio">🔵 Médio</option>
+                            <option value="premium">🟡 Premium</option>
+                            <option value="admin">🔴 Admin (Apenas Admins)</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
-              <div style={{...styles.formCard, marginTop: '20px'}}>
-                <h3 style={{color: '#F5F5F5', marginBottom: '15px'}}>Aba: Questões</h3>
-                <div style={{display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap'}}>
-                  <label style={{display: 'flex', alignItems: 'center', gap: '8px', color: '#FFF', cursor: 'pointer'}}>
+              {/* CARD: ADICIONAR NOVA ABA PERSONALIZADA */}
+              <div style={{...styles.formCard, marginTop: '25px', border: '1px dashed #FFD700', backgroundColor: 'rgba(255, 215, 0, 0.03)'}}>
+                <h3 style={{color: '#FFD700', marginBottom: '12px', fontSize: '15px'}}>
+                  ✨ Adicionar Nova Aba ao Sistema
+                </h3>
+                <div style={{display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'flex-end'}}>
+                  <div style={{display: 'flex', flexDirection: 'column', gap: '4px'}}>
+                    <span style={{fontSize: '11px', color: '#AAA'}}>Identificador (slug sem espaço):</span>
                     <input 
-                      type="checkbox" 
-                      checked={configAbas.questoes?.ativo ?? true}
-                      onChange={e => setConfigAbas({...configAbas, questoes: {...configAbas.questoes, ativo: e.target.checked}})}
-                      style={{width: '18px', height: '18px'}}
+                      type="text" 
+                      placeholder="ex: simulados"
+                      value={novaAbaKey}
+                      onChange={e => setNovaAbaKey(e.target.value.toLowerCase().trim().replace(/[^a-z0-9_]/g, ''))}
+                      style={{...styles.input, width: '180px', padding: '6px 10px'}}
                     />
-                    Aba Ativa (Visível)
-                  </label>
-                  
-                  <div style={{display: 'flex', alignItems: 'center', gap: '8px'}}>
-                    <span style={{color: '#AAA'}}>Plano Mínimo:</span>
+                  </div>
+                  <div style={{display: 'flex', flexDirection: 'column', gap: '4px'}}>
+                    <span style={{fontSize: '11px', color: '#AAA'}}>Nome com Ícone:</span>
+                    <input 
+                      type="text" 
+                      placeholder="ex: 🎯 Simulados"
+                      value={novaAbaLabel}
+                      onChange={e => setNovaAbaLabel(e.target.value)}
+                      style={{...styles.input, width: '220px', padding: '6px 10px'}}
+                    />
+                  </div>
+                  <div style={{display: 'flex', flexDirection: 'column', gap: '4px'}}>
+                    <span style={{fontSize: '11px', color: '#AAA'}}>Plano Mínimo Padrão:</span>
                     <select 
-                      style={styles.select}
-                      value={configAbas.questoes?.plano || 'basico'}
-                      onChange={e => setConfigAbas({...configAbas, questoes: {...configAbas.questoes, plano: e.target.value}})}
+                      style={{...styles.select, padding: '7px 10px'}}
+                      value={novaAbaPlano}
+                      onChange={e => setNovaAbaPlano(e.target.value)}
                     >
                       <option value="basico">🟢 Básico (Todos)</option>
                       <option value="medio">🔵 Médio</option>
@@ -2420,35 +2492,40 @@ function AdminPage() {
                       <option value="admin">🔴 Admin (Apenas Admins)</option>
                     </select>
                   </div>
-                </div>
-              </div>
-
-              <div style={{...styles.formCard, marginTop: '20px'}}>
-                <h3 style={{color: '#F5F5F5', marginBottom: '15px'}}>Aba: Desempenho em Questões (com Caderno de Erros)</h3>
-                <div style={{display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap'}}>
-                  <label style={{display: 'flex', alignItems: 'center', gap: '8px', color: '#FFF', cursor: 'pointer'}}>
-                    <input 
-                      type="checkbox" 
-                      checked={configAbas.desempenho_questoes?.ativo ?? true}
-                      onChange={e => setConfigAbas({...configAbas, desempenho_questoes: {...configAbas.desempenho_questoes, ativo: e.target.checked}})}
-                      style={{width: '18px', height: '18px'}}
-                    />
-                    Aba Ativa (Visível)
-                  </label>
-                  
-                  <div style={{display: 'flex', alignItems: 'center', gap: '8px'}}>
-                    <span style={{color: '#AAA'}}>Plano Mínimo:</span>
-                    <select 
-                      style={styles.select}
-                      value={configAbas.desempenho_questoes?.plano || 'basico'}
-                      onChange={e => setConfigAbas({...configAbas, desempenho_questoes: {...configAbas.desempenho_questoes, plano: e.target.value}})}
-                    >
-                      <option value="basico">🟢 Básico (Todos)</option>
-                      <option value="medio">🔵 Médio</option>
-                      <option value="premium">🟡 Premium</option>
-                      <option value="admin">🔴 Admin (Apenas Admins)</option>
-                    </select>
-                  </div>
+                  <button
+                    onClick={() => {
+                      if (!novaAbaKey) {
+                        alert('Por favor, informe o identificador da aba (ex: simulados).');
+                        return;
+                      }
+                      if (configAbas[novaAbaKey]) {
+                        alert(`Já existe uma aba com o identificador "${novaAbaKey}".`);
+                        return;
+                      }
+                      const labelFinal = novaAbaLabel.trim() || `📁 ${novaAbaKey}`;
+                      setConfigAbas(prev => ({
+                        ...prev,
+                        [novaAbaKey]: {
+                          ativo: true,
+                          plano: novaAbaPlano,
+                          label: labelFinal
+                        }
+                      }));
+                      setNovaAbaKey('');
+                      setNovaAbaLabel('');
+                      alert(`Aba "${labelFinal}" adicionada! Lembre-se de clicar em "Salvar Configuração de Abas" abaixo.`);
+                    }}
+                    style={{
+                      ...styles.saveButton,
+                      backgroundColor: '#FFD700',
+                      color: '#000',
+                      fontWeight: 'bold',
+                      padding: '8px 16px',
+                      fontSize: '13px'
+                    }}
+                  >
+                    + Adicionar Aba
+                  </button>
                 </div>
               </div>
 
