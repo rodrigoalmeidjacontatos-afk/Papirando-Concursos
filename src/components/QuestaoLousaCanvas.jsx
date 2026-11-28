@@ -475,21 +475,22 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
       return;
     }
 
-    // Se foi um clique puro (sem arrastar):
+    // Se foi um toque no mesmo ponto (sem arrastar):
     if (!hasMoved.current && e) {
-      if (tempCanvas) {
-        const tempCtx = tempCanvas.getContext('2d');
-        const rect = tempCanvas.getBoundingClientRect();
-        tempCtx.clearRect(0, 0, rect.width, rect.height);
-      }
-      pointsRef.current = [];
-      isSnappedRef.current = false;
-
-      // Se for apoio acidental da mão ou palma, não executa clique
+      // Se for apoio acidental da mão ou palma, descarta imediatamente
       if (isPalmTouch(e)) {
+        if (tempCanvas) {
+          const tempCtx = tempCanvas.getContext('2d');
+          const rect = tempCanvas.getBoundingClientRect();
+          tempCtx.clearRect(0, 0, rect.width, rect.height);
+        }
+        pointsRef.current = [];
         return;
       }
 
+      // Verifica se o toque atingiu um botão ou elemento de ação interativo
+      // (ex: Botão da Tesoura, Botão Responder, ou a letra redonda da alternativa [data-alt-letter="true"])
+      let clicouEmAcao = false;
       if (tempCanvas && mainCanvas) {
         tempCanvas.style.pointerEvents = 'none';
         mainCanvas.style.pointerEvents = 'none';
@@ -498,14 +499,40 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
         mainCanvas.style.pointerEvents = 'none';
 
         if (target) {
-          // Só aciona clique se o alvo for especificamente um botão, alternativa ou link
-          // (NUNCA clica no texto ou corpo da questão, prevenindo seleções acidentais!)
-          const clickable = target.closest('button, [data-alt-row="true"], input, a');
+          const clickable = target.closest('button, [data-alt-letter="true"], input, a');
           if (clickable) {
             clickable.click();
+            clicouEmAcao = true;
           }
         }
       }
+
+      // Se clicou em uma ação interativa (ex: tesoura ou responder), limpa o ponto temporário
+      if (clicouEmAcao) {
+        if (tempCanvas) {
+          const tempCtx = tempCanvas.getContext('2d');
+          const rect = tempCanvas.getBoundingClientRect();
+          tempCtx.clearRect(0, 0, rect.width, rect.height);
+        }
+        pointsRef.current = [];
+        isSnappedRef.current = false;
+        return;
+      }
+
+      // CASO CONTRÁRIO: Foi um ponto final, pingo no 'i', acento ou toque da caneta!
+      // GRAVA O PONTO NO CANVAS PRINCIPAL para não desaparecer nem selecionar a alternativa!
+      if (mainCanvas && tempCanvas && pointsRef.current.length > 0) {
+        const mainCtx = mainCanvas.getContext('2d');
+        const tempCtx = tempCanvas.getContext('2d');
+        const rect = mainCanvas.getBoundingClientRect();
+
+        mainCtx.drawImage(tempCanvas, 0, 0, rect.width, rect.height);
+        tempCtx.clearRect(0, 0, rect.width, rect.height);
+        salvarSnapshot();
+      }
+
+      pointsRef.current = [];
+      isSnappedRef.current = false;
       return;
     }
 
@@ -716,22 +743,6 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
               ))}
             </div>
           )}
-
-          <div style={{ width: '1px', height: '18px', backgroundColor: '#555' }} />
-
-          {/* Modo Tablet */}
-          <button
-            onClick={() => setDedoDesenha(v => !v)}
-            style={{
-              ...toolBtnStyle,
-              backgroundColor: dedoDesenha ? 'transparent' : 'rgba(33, 150, 243, 0.2)',
-              borderColor: dedoDesenha ? 'transparent' : '#2196F3',
-              color: dedoDesenha ? '#AAA' : '#64B5F6'
-            }}
-            title={dedoDesenha ? "Dedo desenha na tela (Clique para permitir rolagem com o dedo enquanto usa a caneta)" : "Dedo rola a tela (S-Pen, Apple Pencil e Mouse continuam desenhando com palm rejection)"}
-          >
-            {dedoDesenha ? '👆 Dedo Desenha' : '🖐️ Dedo Rola'}
-          </button>
 
           <div style={{ width: '1px', height: '18px', backgroundColor: '#555' }} />
 

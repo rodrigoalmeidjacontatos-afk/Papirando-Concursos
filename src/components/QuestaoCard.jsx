@@ -545,6 +545,7 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
               >
                 {/* Letra da alternativa como pill selecionável com zIndex superior */}
                 <span 
+                  data-alt-letter="true"
                   onClick={(e) => {
                     e.stopPropagation();
                     if (status) return;
