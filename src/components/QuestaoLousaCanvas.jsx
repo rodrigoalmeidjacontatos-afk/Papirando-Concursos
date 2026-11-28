@@ -32,6 +32,12 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
   const lastSnapCheckPos = useRef({ x: 0, y: 0 });
   const snapTimerRef = useRef(null);
   const isSnappedRef = useRef(false);
+  
+  // Controle de S-Pen e Palm Rejection
+  const lastPenTimeRef = useRef(0);
+  const activePointerIdRef = useRef(null);
+  const isEraserStrokeRef = useRef(false);
+  const eraserChangedDuringStrokeRef = useRef(false);
 
   const cores = [
     { label: 'Amarelo', valor: '#FFD700' },
@@ -167,22 +173,66 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
     };
   };
 
+  // Detecção avançada de Palm Rejection (Apoio da Palma da Mão no Tablet)
+  const isPalmTouch = (e) => {
+    if (e.pointerType !== 'touch') return false;
+    // 1. Se a caneta (S-Pen) foi usada nos últimos 1800ms, o toque na tela é apoio da mão
+    if (Date.now() - lastPenTimeRef.current < 1800) return true;
+    // 2. Geometria do contato: a palma tem área de contato ampla (e.width ou e.height grandes)
+    if ((e.width && e.width > 22) || (e.height && e.height > 22)) return true;
+    return false;
+  };
+
+  // Detecção da S-Pen (Botão lateral, borracha e atalhos)
   const verificarBotaoSPen = (e) => {
-    return (
-      (e.buttons & 2) !== 0 ||
-      (e.buttons & 32) !== 0 ||
-      e.button === 2 ||
-      e.button === 5
-    );
+    // 1. Tipo nativo de borracha W3C (em alguns drivers/stylus)
+    if (e.pointerType === 'eraser') return true;
+
+    // 2. Flags de botões múltiplos (e.buttons):
+    // bit 2 (valor 2) = botão secundário / botão lateral da S-Pen / botão direito do mouse
+    // bit 4 (valor 4) = botão do meio / auxiliar
+    // bit 32 (valor 32) = borracha (eraser)
+    if ((e.buttons & 2) !== 0 || (e.buttons & 32) !== 0 || (e.buttons & 4) !== 0) {
+      return true;
+    }
+
+    // 3. Botão individual (pointerdown):
+    // button 2 = secundário, button 5 = eraser, button 1 = meio
+    if (e.button === 2 || e.button === 5 || e.button === 1) {
+      return true;
+    }
+
+    return false;
   };
 
   const iniciarDesenho = (e) => {
     if (!ativo) return;
+
+    // Registra tempo da caneta para alimentar o palm rejection
+    if (e.pointerType === 'pen' || e.pointerType === 'eraser') {
+      lastPenTimeRef.current = Date.now();
+    }
+
+    // Rejeição da palma da mão (Palm Rejection)
+    if (isPalmTouch(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+
+    // Se o usuário colocou o modo "Dedo Rola", toques de dedo não desenham
     if (e.pointerType === 'touch' && !dedoDesenha) {
       return;
     }
 
     e.preventDefault();
+
+    // Captura o ponteiro para evitar cancelamento do traço pelo sistema operacional
+    try {
+      e.target.setPointerCapture(e.pointerId);
+      activePointerIdRef.current = e.pointerId;
+    } catch (err) {}
+
     isDrawing.current = true;
     startClientPos.current = { x: e.clientX, y: e.clientY };
     hasMoved.current = false;
@@ -192,6 +242,10 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
     snapTimerRef.current = null;
 
     const isSPenButton = verificarBotaoSPen(e);
+    const modoEfetivo = (isSPenButton || modo === 'borracha') ? 'borracha' : modo;
+    isEraserStrokeRef.current = modoEfetivo === 'borracha';
+    eraserChangedDuringStrokeRef.current = false;
+
     if (isSPenButton !== borrachaAtivaViaBotao) {
       setBorrachaAtivaViaBotao(isSPenButton);
     }
@@ -200,8 +254,6 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
     lastPos.current = pos;
     lastSnapCheckPos.current = pos;
     pointsRef.current = [pos];
-
-    const modoEfetivo = isSPenButton ? 'borracha' : modo;
 
     if (modoEfetivo === 'borracha') {
       const mainCanvas = mainCanvasRef.current;
@@ -212,9 +264,10 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
       ctx.save();
       ctx.globalCompositeOperation = 'destination-out';
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, 16, 0, Math.PI * 2);
+      ctx.arc(pos.x, pos.y, 22, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+      eraserChangedDuringStrokeRef.current = true;
     } else {
       renderizarTracoAtivo(modoEfetivo);
     }
@@ -290,6 +343,17 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
 
   const desenhar = (e) => {
     if (!isDrawing.current || !ativo) return;
+
+    if (e.pointerType === 'pen' || e.pointerType === 'eraser') {
+      lastPenTimeRef.current = Date.now();
+    }
+
+    // Rejeição da palma da mão (Palm Rejection)
+    if (isPalmTouch(e)) {
+      e.preventDefault();
+      return;
+    }
+
     if (e.pointerType === 'touch' && !dedoDesenha) return;
 
     e.preventDefault();
@@ -303,7 +367,20 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
     if (isSPenButton !== borrachaAtivaViaBotao) {
       setBorrachaAtivaViaBotao(isSPenButton);
     }
-    const modoEfetivo = isSPenButton ? 'borracha' : modo;
+    const modoEfetivo = (isSPenButton || modo === 'borracha') ? 'borracha' : modo;
+
+    // Se o usuário apertou o botão da S-Pen no meio do traço para apagar:
+    if (modoEfetivo === 'borracha' && !isEraserStrokeRef.current) {
+      isEraserStrokeRef.current = true;
+      // Limpa qualquer risco que estava no canvas temporário
+      const tempCanvas = tempCanvasRef.current;
+      if (tempCanvas) {
+        const tempCtx = tempCanvas.getContext('2d');
+        const rect = tempCanvas.getBoundingClientRect();
+        tempCtx.clearRect(0, 0, rect.width, rect.height);
+      }
+      pointsRef.current = [];
+    }
 
     const eventos = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : [e];
 
@@ -317,7 +394,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
       ctx.globalCompositeOperation = 'destination-out';
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.lineWidth = 26;
+      ctx.lineWidth = 32;
 
       for (let i = 0; i < eventos.length; i++) {
         const pos = getCoordenadas(eventos[i]);
@@ -328,6 +405,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
         lastPos.current = pos;
       }
       ctx.restore();
+      eraserChangedDuringStrokeRef.current = true;
     } else {
       for (let i = 0; i < eventos.length; i++) {
         const pos = getCoordenadas(eventos[i]);
@@ -359,6 +437,14 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
   };
 
   const pararDesenho = (e) => {
+    // Libera a captura do ponteiro
+    if (activePointerIdRef.current !== null && e?.target?.hasPointerCapture?.(activePointerIdRef.current)) {
+      try {
+        e.target.releasePointerCapture(activePointerIdRef.current);
+      } catch (err) {}
+    }
+    activePointerIdRef.current = null;
+
     if (!isDrawing.current) return;
     isDrawing.current = false;
     clearTimeout(snapTimerRef.current);
@@ -374,6 +460,22 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
     const mainCanvas = mainCanvasRef.current;
     const tempCanvas = tempCanvasRef.current;
 
+    // Se foi um traço de borracha, salva snapshot para permitir Desfazer e NUNCA clica em nada!
+    if (isEraserStrokeRef.current) {
+      isEraserStrokeRef.current = false;
+      if (tempCanvas) {
+        const tempCtx = tempCanvas.getContext('2d');
+        const rect = tempCanvas.getBoundingClientRect();
+        tempCtx.clearRect(0, 0, rect.width, rect.height);
+      }
+      pointsRef.current = [];
+      if (eraserChangedDuringStrokeRef.current) {
+        salvarSnapshot();
+      }
+      return;
+    }
+
+    // Se foi um clique puro (sem arrastar):
     if (!hasMoved.current && e) {
       if (tempCanvas) {
         const tempCtx = tempCanvas.getContext('2d');
@@ -383,6 +485,11 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
       pointsRef.current = [];
       isSnappedRef.current = false;
 
+      // Se for apoio acidental da mão ou palma, não executa clique
+      if (isPalmTouch(e)) {
+        return;
+      }
+
       if (tempCanvas && mainCanvas) {
         tempCanvas.style.pointerEvents = 'none';
         mainCanvas.style.pointerEvents = 'none';
@@ -391,11 +498,11 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
         mainCanvas.style.pointerEvents = 'none';
 
         if (target) {
+          // Só aciona clique se o alvo for especificamente um botão, alternativa ou link
+          // (NUNCA clica no texto ou corpo da questão, prevenindo seleções acidentais!)
           const clickable = target.closest('button, [data-alt-row="true"], input, a');
           if (clickable) {
             clickable.click();
-          } else {
-            target.click();
           }
         }
       }
@@ -678,8 +785,28 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
       )}
 
       {/* CONTAINER RELATIVO EXCLUSIVO DO CONTEÚDO + CANVASES */}
-      <div ref={areaRef} style={{ position: 'relative' }}>
-        {children}
+      <div 
+        ref={areaRef} 
+        onContextMenu={(e) => {
+          if (ativo) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
+        style={{ 
+          position: 'relative',
+          userSelect: ativo ? 'none' : 'auto',
+          WebkitUserSelect: ativo ? 'none' : 'auto',
+          WebkitTouchCallout: ativo ? 'none' : 'auto'
+        }}
+      >
+        <div style={{
+          userSelect: ativo ? 'none' : 'auto',
+          WebkitUserSelect: ativo ? 'none' : 'auto',
+          WebkitTouchCallout: ativo ? 'none' : 'auto'
+        }}>
+          {children}
+        </div>
 
         {/* CANVAS PRINCIPAL (DESENHOS PERMANENTES) */}
         <canvas
@@ -703,7 +830,10 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
           onPointerUp={pararDesenho}
           onPointerCancel={pararDesenho}
           onPointerLeave={pararDesenho}
-          onContextMenu={(e) => e.preventDefault()}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
           style={{
             position: 'absolute',
             top: 0,
@@ -713,7 +843,10 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
             display: ativo ? 'block' : 'none',
             backgroundColor: 'transparent',
             cursor: ativo ? ((modo === 'borracha' || borrachaAtivaViaBotao) ? 'cell' : 'crosshair') : 'default',
-            touchAction: (ativo && dedoDesenha) ? 'none' : 'pan-y'
+            touchAction: 'none',
+            userSelect: 'none',
+            WebkitUserSelect: 'none',
+            WebkitTouchCallout: 'none'
           }}
         />
       </div>
