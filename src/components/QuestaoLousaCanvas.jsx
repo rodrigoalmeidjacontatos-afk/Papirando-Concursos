@@ -1,5 +1,45 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 
+// Rastreamento global de S-Pen / Stylus na sessão (compartilhado entre todas as questões)
+let globalPenDetected = (() => {
+  try {
+    return sessionStorage.getItem('papirando_spen_detected') === '1';
+  } catch (e) {
+    return false;
+  }
+})();
+let globalPenAllowFinger = false;
+const penListeners = new Set();
+
+const notifyPenState = () => {
+  penListeners.forEach((fn) => {
+    try { fn(); } catch (e) {}
+  });
+};
+
+const registerGlobalPenPresence = () => {
+  if (!globalPenDetected) {
+    globalPenDetected = true;
+    try {
+      sessionStorage.setItem('papirando_spen_detected', '1');
+    } catch (e) {}
+    notifyPenState();
+  }
+};
+
+// Detecta hover ou toque da S-Pen em qualquer parte da janela (mesmo antes de abrir a lousa)
+if (typeof window !== 'undefined' && !window.__papirandoSPenListenerAttached) {
+  window.__papirandoSPenListenerAttached = true;
+  const handleGlobalPointer = (ev) => {
+    if (ev.pointerType === 'pen' || ev.pointerType === 'eraser') {
+      registerGlobalPenPresence();
+    }
+  };
+  window.addEventListener('pointerdown', handleGlobalPointer, { capture: true, passive: true });
+  window.addEventListener('pointermove', handleGlobalPointer, { capture: true, passive: true });
+  window.addEventListener('pointerover', handleGlobalPointer, { capture: true, passive: true });
+}
+
 /**
  * Componente QuestaoLousaCanvas (Versão 4.1: Alinhamento Travado ao Conteúdo)
  * - Envolve o conteúdo da questão (enunciado + alternativas + ações) em um container relativo próprio,
@@ -107,8 +147,20 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
   // Controle de S-Pen e Palm Rejection
   const lastPenTimeRef = useRef(0);
   const activePointerIdRef = useRef(null);
+  const activePointerTypeRef = useRef(null);
+  const activeTouchIdsRef = useRef(new Set());
+  const preTouchBackupRef = useRef(null); // Snapshot pré-toque para desfazer risco de palma caso a S-Pen chegue logo depois
   const isEraserStrokeRef = useRef(false);
   const eraserChangedDuringStrokeRef = useRef(false);
+  const [penModeAtivo, setPenModeAtivo] = useState(() => globalPenDetected && !globalPenAllowFinger);
+
+  useEffect(() => {
+    const syncPen = () => {
+      setPenModeAtivo(globalPenDetected && !globalPenAllowFinger);
+    };
+    penListeners.add(syncPen);
+    return () => penListeners.delete(syncPen);
+  }, []);
 
   // Sincroniza preferências do usuário no localStorage
   useEffect(() => {
@@ -298,11 +350,56 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
   // Detecção avançada de Palm Rejection (Apoio da Palma da Mão no Tablet)
   const isPalmTouch = (e) => {
     if (e.pointerType !== 'touch') return false;
-    // 1. Se a caneta (S-Pen) foi usada nos últimos 1800ms, o toque na tela é apoio da mão
-    if (Date.now() - lastPenTimeRef.current < 1800) return true;
-    // 2. Geometria do contato: a palma tem área de contato ampla (e.width ou e.height grandes)
-    if ((e.width && e.width > 22) || (e.height && e.height > 22)) return true;
+    // 1. Geometria do contato: palma/punho têm área mais larga que a ponta do dedo
+    if ((e.width && e.width > 18) || (e.height && e.height > 18)) return true;
+    // 2. Se a S-Pen já foi detectada na sessão (ou nos últimos 15s) e o dedo não foi liberado manualmente
+    if (!globalPenAllowFinger) {
+      if (globalPenDetected) return true;
+      if (Date.now() - lastPenTimeRef.current < 15000) return true;
+    }
     return false;
+  };
+
+  // Cancela traço em andamento de touch e reverte eventual risco recente de palma ao detectar a S-Pen
+  const revertTouchPalmIfRecent = () => {
+    if (isDrawing.current && activePointerTypeRef.current === 'touch') {
+      isDrawing.current = false;
+      activePointerTypeRef.current = null;
+      clearTimeout(snapTimerRef.current);
+      snapTimerRef.current = null;
+      pointsRef.current = [];
+      isSnappedRef.current = false;
+      const tempCanvas = tempCanvasRef.current;
+      if (tempCanvas) {
+        const tempCtx = tempCanvas.getContext('2d');
+        const rect = tempCanvas.getBoundingClientRect();
+        if (tempCtx) tempCtx.clearRect(0, 0, rect.width, rect.height);
+      }
+    }
+
+    const backup = preTouchBackupRef.current;
+    if (backup && Date.now() - backup.time < 2500) {
+      preTouchBackupRef.current = null;
+      const mainCanvas = mainCanvasRef.current;
+      if (mainCanvas) {
+        const mainCtx = mainCanvas.getContext('2d');
+        const rect = mainCanvas.getBoundingClientRect();
+        if (mainCtx) {
+          mainCtx.clearRect(0, 0, rect.width, rect.height);
+          if (backup.hadContent && backup.dataUrl) {
+            const img = new Image();
+            img.onload = () => {
+              mainCtx.drawImage(img, 0, 0, rect.width, rect.height);
+            };
+            img.src = backup.dataUrl;
+          }
+        }
+        if (typeof backup.histLen === 'number') {
+          setHistorico(prev => prev.slice(0, backup.histLen));
+        }
+        setTemDesenho(Boolean(backup.hadContent));
+      }
+    }
   };
 
   // Detecção da S-Pen (Botão lateral, borracha e atalhos)
@@ -330,21 +427,39 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
   const iniciarDesenho = (e) => {
     if (!ativo) return;
 
-    // Registra tempo da caneta para alimentar o palm rejection
+    // Se for caneta S-Pen / Stylus: registra globalmente e limpa qualquer risco recente da palma que apoiou antes
     if (e.pointerType === 'pen' || e.pointerType === 'eraser') {
       lastPenTimeRef.current = Date.now();
+      registerGlobalPenPresence();
+      revertTouchPalmIfRecent();
     }
 
-    // Rejeição da palma da mão (Palm Rejection)
-    if (isPalmTouch(e)) {
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
+    if (e.pointerType === 'touch') {
+      activeTouchIdsRef.current.add(e.pointerId);
 
-    // Se o usuário colocou o modo "Dedo Rola", toques de dedo não desenham
-    if (e.pointerType === 'touch' && !dedoDesenha) {
-      return;
+      // Multi-touch (palma + dedo) ou palma detectada -> rejeita e cancela traço touch em andamento
+      if (activeTouchIdsRef.current.size > 1 || isPalmTouch(e)) {
+        revertTouchPalmIfRecent();
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+
+      if (!dedoDesenha) {
+        e.preventDefault();
+        return;
+      }
+
+      // Guarda snapshot antes do primeiro toque caso seja a palma apoiando instantes antes da S-Pen descer
+      const mainCanvas = mainCanvasRef.current;
+      try {
+        preTouchBackupRef.current = {
+          time: Date.now(),
+          hadContent: temDesenho,
+          dataUrl: temDesenho && mainCanvas ? mainCanvas.toDataURL() : null,
+          histLen: historico.length
+        };
+      } catch (err) {}
     }
 
     e.preventDefault();
@@ -364,6 +479,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
     }
 
     isDrawing.current = true;
+    activePointerTypeRef.current = e.pointerType;
     startClientPos.current = { x: e.clientX, y: e.clientY };
     hasMoved.current = false;
     isSnappedRef.current = false;
@@ -497,10 +613,18 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
 
     if (e.pointerType === 'pen' || e.pointerType === 'eraser') {
       lastPenTimeRef.current = Date.now();
+      registerGlobalPenPresence();
+      revertTouchPalmIfRecent();
+    }
+
+    // Ignora se outro ponteiro que não iniciou o traço estiver movendo
+    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) {
+      return;
     }
 
     // Rejeição da palma da mão (Palm Rejection)
-    if (isPalmTouch(e)) {
+    if (e.pointerType === 'touch' && (activeTouchIdsRef.current.size > 1 || isPalmTouch(e))) {
+      revertTouchPalmIfRecent();
       e.preventDefault();
       return;
     }
@@ -886,16 +1010,27 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
   };
 
   const pararDesenho = (e) => {
+    if (e?.pointerType === 'touch') {
+      activeTouchIdsRef.current.delete(e.pointerId);
+    }
+
     // Libera a captura do ponteiro
     if (activePointerIdRef.current !== null && e?.target?.hasPointerCapture?.(activePointerIdRef.current)) {
       try {
         e.target.releasePointerCapture(activePointerIdRef.current);
       } catch (err) {}
     }
+
+    // Evita que outro ponteiro paralelo encerre um traço ativo da S-Pen
+    if (activePointerIdRef.current !== null && e?.pointerId !== undefined && e.pointerId !== activePointerIdRef.current) {
+      return;
+    }
     activePointerIdRef.current = null;
 
     if (!isDrawing.current) return;
     isDrawing.current = false;
+    const endedPointerType = activePointerTypeRef.current;
+    activePointerTypeRef.current = null;
     clearTimeout(snapTimerRef.current);
     snapTimerRef.current = null;
 
@@ -984,6 +1119,9 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
         mainCtx.drawImage(tempCanvas, 0, 0, rect.width, rect.height);
         tempCtx.clearRect(0, 0, rect.width, rect.height);
         salvarSnapshot();
+        if (endedPointerType === 'touch' && preTouchBackupRef.current) {
+          preTouchBackupRef.current.time = Date.now();
+        }
       }
 
       pointsRef.current = [];
@@ -1000,6 +1138,9 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
         mainCtx.drawImage(tempCanvas, 0, 0, rect.width, rect.height);
         tempCtx.clearRect(0, 0, rect.width, rect.height);
         salvarSnapshot();
+        if (endedPointerType === 'touch' && preTouchBackupRef.current) {
+          preTouchBackupRef.current.time = Date.now();
+        }
       }
     }
 
@@ -1008,6 +1149,11 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
   };
 
   const handlePointerMoveCanvas = (e) => {
+    if (e.pointerType === 'pen' || e.pointerType === 'eraser') {
+      lastPenTimeRef.current = Date.now();
+      registerGlobalPenPresence();
+      revertTouchPalmIfRecent();
+    }
     const isSPenButton = verificarBotaoSPen(e);
     const modoEfetivo = (isSPenButton || modo === 'borracha') ? 'borracha' : modo;
     if (modoEfetivo === 'borracha') {
@@ -1304,6 +1450,26 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
 
           <div style={{ width: '1px', height: '18px', backgroundColor: '#555' }} />
 
+          {/* Indicador automático de Proteção contra Palma (aparece quando S-Pen é detectada) */}
+          {globalPenDetected && (
+            <button
+              onClick={() => {
+                globalPenAllowFinger = !globalPenAllowFinger;
+                notifyPenState();
+              }}
+              style={{
+                ...toolBtnStyle,
+                backgroundColor: penModeAtivo ? 'rgba(56, 189, 248, 0.14)' : 'rgba(255, 193, 7, 0.14)',
+                borderColor: penModeAtivo ? '#38BDF8' : '#FFC107',
+                color: penModeAtivo ? '#38BDF8' : '#FFC107',
+                fontSize: '11px'
+              }}
+              title={penModeAtivo ? "Proteção de palma ativa: apenas a S-Pen escreve (clique se quiser desenhar com o dedo)" : "Dedo liberado para desenhar (clique para bloquear a mão e usar só a S-Pen)"}
+            >
+              {penModeAtivo ? '🖊️ Só S-Pen' : '👆+🖊️ Dedo Livre'}
+            </button>
+          )}
+
           {/* Desfazer */}
           <button
             onClick={desfazer}
@@ -1515,11 +1681,21 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
         {/* CANVAS TEMPORÁRIO (TRAÇO ATIVO COM INTERAÇÃO DO USUÁRIO) */}
         <canvas
           ref={tempCanvasRef}
+          onPointerEnter={(e) => {
+            if (e.pointerType === 'pen' || e.pointerType === 'eraser') {
+              lastPenTimeRef.current = Date.now();
+              registerGlobalPenPresence();
+              revertTouchPalmIfRecent();
+            }
+          }}
           onPointerDown={iniciarDesenho}
           onPointerMove={handlePointerMoveCanvas}
           onPointerUp={pararDesenho}
           onPointerCancel={pararDesenho}
           onPointerLeave={(e) => {
+            if (e?.pointerType === 'touch') {
+              activeTouchIdsRef.current.delete(e.pointerId);
+            }
             setCursorBorrachaPos(null);
             pararDesenho(e);
           }}
