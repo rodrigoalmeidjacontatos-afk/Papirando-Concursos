@@ -89,6 +89,12 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
   const [linhaRetaAtiva, setLinhaRetaAtiva] = useState(false);
   const [cursorBorrachaPos, setCursorBorrachaPos] = useState(null); // Indicador visual em tempo real do tamanho da borracha
   
+  // Ferramenta Laço / Seleção Livre (Mover, Redimensionar, Excluir)
+  const [selecaoLaco, setSelecaoLaco] = useState(null);
+  const [isDraggingSelecao, setIsDraggingSelecao] = useState(false);
+  const dragStartRef = useRef({ clientX: 0, clientY: 0, origX: 0, origY: 0 });
+  const resizeStartRef = useRef({ clientX: 0, clientY: 0, origW: 0, origH: 0, aspectRatio: 1 });
+  
   const isDrawing = useRef(false);
   const startClientPos = useRef({ x: 0, y: 0 });
   const hasMoved = useRef(false);
@@ -178,6 +184,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
     }
     setHistorico([]);
     setTemDesenho(false);
+    setSelecaoLaco(null);
   }, [questaoId]);
 
   // Ajusta o tamanho de ambos os canvases preservando a proporção exata sem esticar na vertical
@@ -348,6 +355,11 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
       activePointerIdRef.current = e.pointerId;
     } catch (err) {}
 
+    // Se havia uma seleção de laço aberta e o usuário tocou fora dela, fixa ela automaticamente no canvas
+    if (selecaoLaco) {
+      confirmarSelecaoLaco();
+    }
+
     isDrawing.current = true;
     startClientPos.current = { x: e.clientX, y: e.clientY };
     hasMoved.current = false;
@@ -404,6 +416,31 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+
+    // Desenho do contorno do Laço / Seleção Livre
+    if (modoEfetivo === 'laco') {
+      if (pts.length > 1) {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1.0;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = '#2196F3';
+        ctx.lineWidth = 2;
+        ctx.fillStyle = 'rgba(33, 150, 243, 0.1)';
+
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i].x, pts[i].y);
+        }
+        ctx.stroke();
+        if (pts.length > 4) {
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+      return;
+    }
 
     if (modoEfetivo === 'marca_texto') {
       ctx.globalCompositeOperation = 'source-over';
@@ -538,7 +575,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
         lastPos.current.x - lastSnapCheckPos.current.x,
         lastPos.current.y - lastSnapCheckPos.current.y
       );
-      if (snapDist > 4 || !snapTimerRef.current) {
+      if (modoEfetivo !== 'laco' && (snapDist > 4 || !snapTimerRef.current)) {
         lastSnapCheckPos.current = lastPos.current;
         clearTimeout(snapTimerRef.current);
         if (hasMoved.current && pointsRef.current.length > 3 && !isSnappedRef.current) {
@@ -551,6 +588,272 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
         }
       }
     }
+  };
+
+  // Fixa a seleção do Laço no canvas principal na posição e tamanho atuais
+  const confirmarSelecaoLaco = useCallback(() => {
+    if (!selecaoLaco) return;
+    const mainCanvas = mainCanvasRef.current;
+    if (mainCanvas && selecaoLaco.canvas) {
+      const ctx = mainCanvas.getContext('2d');
+      if (ctx) {
+        ctx.save();
+        ctx.drawImage(selecaoLaco.canvas, selecaoLaco.x, selecaoLaco.y, selecaoLaco.width, selecaoLaco.height);
+        ctx.restore();
+        salvarSnapshot();
+      }
+    }
+    setSelecaoLaco(null);
+  }, [selecaoLaco]);
+
+  // Cancela a seleção do Laço e devolve o desenho para a posição/tamanho originais
+  const cancelarSelecaoLaco = useCallback(() => {
+    if (!selecaoLaco) return;
+    const mainCanvas = mainCanvasRef.current;
+    if (mainCanvas && selecaoLaco.canvas) {
+      const ctx = mainCanvas.getContext('2d');
+      if (ctx) {
+        ctx.save();
+        ctx.drawImage(
+          selecaoLaco.canvas,
+          selecaoLaco.origemX,
+          selecaoLaco.origemY,
+          selecaoLaco.origemW,
+          selecaoLaco.origemH
+        );
+        ctx.restore();
+      }
+    }
+    setSelecaoLaco(null);
+  }, [selecaoLaco]);
+
+  // Exclui o trecho selecionado pelo Laço
+  const excluirSelecaoLaco = useCallback(() => {
+    if (!selecaoLaco) return;
+    salvarSnapshot();
+    setSelecaoLaco(null);
+  }, [selecaoLaco]);
+
+  // Ao fechar a lousa, garante que qualquer seleção pendente seja fixada
+  useEffect(() => {
+    if (!ativo && selecaoLaco) {
+      confirmarSelecaoLaco();
+    }
+  }, [ativo, selecaoLaco, confirmarSelecaoLaco]);
+
+  // Troca de ferramenta confirmando eventual seleção aberta do Laço
+  const trocarModo = (novoModo) => {
+    if (selecaoLaco) {
+      confirmarSelecaoLaco();
+    }
+    setModo(novoModo);
+  };
+
+  // Recorta os pixels dentro do polígono desenhado pelo Laço e cria a caixa de transformação
+  const processarLaco = () => {
+    const pts = pointsRef.current;
+    const mainCanvas = mainCanvasRef.current;
+    const tempCanvas = tempCanvasRef.current;
+
+    if (tempCanvas) {
+      const tempCtx = tempCanvas.getContext('2d');
+      const rect = tempCanvas.getBoundingClientRect();
+      tempCtx.clearRect(0, 0, rect.width, rect.height);
+    }
+    pointsRef.current = [];
+    isSnappedRef.current = false;
+
+    if (!mainCanvas || pts.length < 5) return;
+
+    const rect = mainCanvas.getBoundingClientRect();
+    const minX = Math.max(0, Math.floor(Math.min(...pts.map(p => p.x))));
+    const minY = Math.max(0, Math.floor(Math.min(...pts.map(p => p.y))));
+    const maxX = Math.min(Math.floor(rect.width), Math.ceil(Math.max(...pts.map(p => p.x))));
+    const maxY = Math.min(Math.floor(rect.height), Math.ceil(Math.max(...pts.map(p => p.y))));
+    const selW = maxX - minX;
+    const selH = maxY - minY;
+
+    if (selW < 10 || selH < 10) return;
+
+    const mainCtx = mainCanvas.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+
+    // Cria canvas temporário com o recorte exato do polígono do laço
+    const clipCanvas = document.createElement('canvas');
+    clipCanvas.width = Math.max(1, Math.round(selW * dpr));
+    clipCanvas.height = Math.max(1, Math.round(selH * dpr));
+    const clipCtx = clipCanvas.getContext('2d');
+    clipCtx.scale(dpr, dpr);
+
+    clipCtx.beginPath();
+    clipCtx.moveTo(pts[0].x - minX, pts[0].y - minY);
+    for (let i = 1; i < pts.length; i++) {
+      clipCtx.lineTo(pts[i].x - minX, pts[i].y - minY);
+    }
+    clipCtx.closePath();
+    clipCtx.clip();
+    clipCtx.drawImage(mainCanvas, -minX, -minY, rect.width, rect.height);
+
+    // Encontra a caixa justa (tight bounding box) dos pixels realmente desenhados dentro do laço
+    let clipData;
+    try {
+      clipData = clipCtx.getImageData(0, 0, clipCanvas.width, clipCanvas.height);
+    } catch (err) {
+      return;
+    }
+
+    const cw = clipCanvas.width;
+    const ch = clipCanvas.height;
+    let pxMinX = cw;
+    let pxMinY = ch;
+    let pxMaxX = -1;
+    let pxMaxY = -1;
+
+    for (let y = 0; y < ch; y++) {
+      const rowOffset = y * cw * 4;
+      for (let x = 0; x < cw; x++) {
+        if (clipData.data[rowOffset + x * 4 + 3] > 8) {
+          if (x < pxMinX) pxMinX = x;
+          if (x > pxMaxX) pxMaxX = x;
+          if (y < pxMinY) pxMinY = y;
+          if (y > pxMaxY) pxMaxY = y;
+        }
+      }
+    }
+
+    if (pxMaxX < pxMinX || pxMaxY < pxMinY) {
+      // Nenhum traço encontrado dentro do laço
+      return;
+    }
+
+    const pad = 4;
+    const relCssX = Math.max(0, Math.floor(pxMinX / dpr) - pad);
+    const relCssY = Math.max(0, Math.floor(pxMinY / dpr) - pad);
+    const relCssMaxX = Math.min(selW, Math.ceil(pxMaxX / dpr) + pad);
+    const relCssMaxY = Math.min(selH, Math.ceil(pxMaxY / dpr) + pad);
+    const tightW = Math.max(12, relCssMaxX - relCssX);
+    const tightH = Math.max(12, relCssMaxY - relCssY);
+    const tightX = minX + relCssX;
+    const tightY = minY + relCssY;
+
+    const offCanvas = document.createElement('canvas');
+    offCanvas.width = Math.max(1, Math.round(tightW * dpr));
+    offCanvas.height = Math.max(1, Math.round(tightH * dpr));
+    const offCtx = offCanvas.getContext('2d');
+    offCtx.scale(dpr, dpr);
+    offCtx.drawImage(clipCanvas, -relCssX, -relCssY, selW, selH);
+
+    // Salva estado antes de remover os pixels originais para permitir desfazer
+    salvarSnapshot();
+
+    // Remove o conteúdo original dentro do polígono do laço no mainCanvas
+    mainCtx.save();
+    mainCtx.globalCompositeOperation = 'destination-out';
+    mainCtx.beginPath();
+    mainCtx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      mainCtx.lineTo(pts[i].x, pts[i].y);
+    }
+    mainCtx.closePath();
+    mainCtx.fill();
+    mainCtx.restore();
+
+    setSelecaoLaco({
+      canvas: offCanvas,
+      x: tightX,
+      y: tightY,
+      width: tightW,
+      height: tightH,
+      origemX: tightX,
+      origemY: tightY,
+      origemW: tightW,
+      origemH: tightH,
+      dataUrl: offCanvas.toDataURL()
+    });
+  };
+
+  // Arrastar caixa de seleção do Laço (Mover)
+  const iniciarArrastoSelecao = (e) => {
+    if (!selecaoLaco) return;
+    e.stopPropagation();
+    e.preventDefault();
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
+
+    setIsDraggingSelecao(true);
+    dragStartRef.current = {
+      clientX: e.clientX,
+      clientY: e.clientY,
+      origX: selecaoLaco.x,
+      origY: selecaoLaco.y
+    };
+
+    const onMove = (ev) => {
+      ev.preventDefault();
+      const dx = ev.clientX - dragStartRef.current.clientX;
+      const dy = ev.clientY - dragStartRef.current.clientY;
+      setSelecaoLaco(prev => prev ? ({
+        ...prev,
+        x: Math.round(dragStartRef.current.origX + dx),
+        y: Math.round(dragStartRef.current.origY + dy)
+      }) : null);
+    };
+
+    const onUp = () => {
+      setIsDraggingSelecao(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  // Puxar alça do canto para aumentar ou diminuir proporcionalmente
+  const iniciarRedimensionarSelecao = (e) => {
+    if (!selecaoLaco) return;
+    e.stopPropagation();
+    e.preventDefault();
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
+
+    resizeStartRef.current = {
+      clientX: e.clientX,
+      clientY: e.clientY,
+      origW: selecaoLaco.width,
+      origH: selecaoLaco.height,
+      aspectRatio: selecaoLaco.width / Math.max(1, selecaoLaco.height)
+    };
+
+    const onMove = (ev) => {
+      ev.preventDefault();
+      const { clientX, clientY, origW, origH, aspectRatio } = resizeStartRef.current;
+      const dx = ev.clientX - clientX;
+      const dy = ev.clientY - clientY;
+      const diagLen2 = Math.max(1, origW * origW + origH * origH);
+      const deltaScale = (dx * origW + dy * origH) / diagLen2;
+      const minScale = 18 / Math.max(1, Math.min(origW, origH));
+      const scale = Math.max(minScale, Math.min(5, 1 + deltaScale));
+
+      const newW = Math.max(18, Math.round(origW * scale));
+      const newH = Math.max(18, Math.round(newW / aspectRatio));
+
+      setSelecaoLaco(prev => prev ? ({
+        ...prev,
+        width: newW,
+        height: newH
+      }) : null);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const pararDesenho = (e) => {
@@ -592,6 +895,12 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
       return;
     }
 
+    // Se estava usando o Laço e arrastou, recorta a região selecionada
+    if (modo === 'laco' && hasMoved.current) {
+      processarLaco();
+      return;
+    }
+
     // Se foi um toque no mesmo ponto (sem arrastar):
     if (!hasMoved.current && e) {
       // Se for apoio acidental da mão ou palma, descarta imediatamente
@@ -624,8 +933,8 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
         }
       }
 
-      // Se clicou em uma ação interativa (ex: tesoura ou responder), limpa o ponto temporário
-      if (clicouEmAcao) {
+      // Se clicou em ação ou está no modo Laço, limpa apenas o buffer temporário (nunca desenha ponto azul do laço)
+      if (clicouEmAcao || modo === 'laco') {
         if (tempCanvas) {
           const tempCtx = tempCanvas.getContext('2d');
           const rect = tempCanvas.getBoundingClientRect();
@@ -682,6 +991,10 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
   };
 
   const desfazer = () => {
+    if (selecaoLaco) {
+      cancelarSelecaoLaco();
+      return;
+    }
     if (historico.length === 0) return;
     const mainCanvas = mainCanvasRef.current;
     if (!mainCanvas) return;
@@ -703,6 +1016,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
   };
 
   const limparTudo = () => {
+    setSelecaoLaco(null);
     const mainCanvas = mainCanvasRef.current;
     const tempCanvas = tempCanvasRef.current;
     if (!mainCanvas) return;
@@ -746,7 +1060,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
         }}>
           {/* Caneta */}
           <button
-            onClick={() => setModo('caneta')}
+            onClick={() => trocarModo('caneta')}
             style={{
               ...toolBtnStyle,
               backgroundColor: modo === 'caneta' && !borrachaAtivaViaBotao ? '#333345' : 'transparent',
@@ -787,7 +1101,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
 
           {/* Marca-texto */}
           <button
-            onClick={() => setModo('marca_texto')}
+            onClick={() => trocarModo('marca_texto')}
             style={{
               ...toolBtnStyle,
               backgroundColor: modo === 'marca_texto' && !borrachaAtivaViaBotao ? '#333345' : 'transparent',
@@ -835,7 +1149,7 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
 
           {/* Borracha */}
           <button
-            onClick={() => setModo('borracha')}
+            onClick={() => trocarModo('borracha')}
             style={{
               ...toolBtnStyle,
               backgroundColor: (modo === 'borracha' || borrachaAtivaViaBotao) ? '#4A1525' : 'transparent',
@@ -875,10 +1189,25 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
             </div>
           )}
 
+          {/* Laço / Seleção Livre */}
+          <button
+            onClick={() => trocarModo('laco')}
+            style={{
+              ...toolBtnStyle,
+              backgroundColor: modo === 'laco' && !borrachaAtivaViaBotao ? '#152538' : 'transparent',
+              borderColor: modo === 'laco' && !borrachaAtivaViaBotao ? '#2196F3' : 'transparent',
+              color: modo === 'laco' && !borrachaAtivaViaBotao ? '#64B5F6' : '#AAA',
+              boxShadow: modo === 'laco' && !borrachaAtivaViaBotao ? '0 0 10px rgba(33, 150, 243, 0.4)' : 'none'
+            }}
+            title="Laço / Seleção Livre: contorne o que escreveu para mover, aumentar ou diminuir"
+          >
+            ➿ Laço
+          </button>
+
           <div style={{ width: '1px', height: '18px', backgroundColor: '#555' }} />
 
           {/* Paleta de Cores */}
-          {modo !== 'borracha' && (
+          {modo !== 'borracha' && modo !== 'laco' && (
             <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
               {cores.map((c, i) => {
                 const isSelected = cor.toUpperCase() === c.valor.toUpperCase();
@@ -944,11 +1273,11 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
           {/* Desfazer */}
           <button
             onClick={desfazer}
-            disabled={historico.length === 0}
+            disabled={!selecaoLaco && historico.length === 0}
             style={{
               ...toolBtnStyle,
-              opacity: historico.length === 0 ? 0.35 : 1,
-              cursor: historico.length === 0 ? 'default' : 'pointer'
+              opacity: (!selecaoLaco && historico.length === 0) ? 0.35 : 1,
+              cursor: (!selecaoLaco && historico.length === 0) ? 'default' : 'pointer'
             }}
             title="Desfazer último traço"
           >
@@ -958,11 +1287,11 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
           {/* Limpar Tudo */}
           <button
             onClick={limparTudo}
-            disabled={!temDesenho}
+            disabled={!temDesenho && !selecaoLaco}
             style={{
               ...toolBtnStyle,
-              color: temDesenho ? '#FF5252' : '#666',
-              cursor: temDesenho ? 'pointer' : 'default'
+              color: (temDesenho || selecaoLaco) ? '#FF5252' : '#666',
+              cursor: (temDesenho || selecaoLaco) ? 'pointer' : 'default'
             }}
             title="Limpar todas as anotações desta questão"
           >
@@ -974,7 +1303,10 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
             <>
               <div style={{ width: '1px', height: '18px', backgroundColor: '#555' }} />
               <button
-                onClick={onFechar}
+                onClick={() => {
+                  if (selecaoLaco) confirmarSelecaoLaco();
+                  onFechar();
+                }}
                 style={{
                   ...toolBtnStyle,
                   backgroundColor: 'rgba(255,255,255,0.1)',
@@ -1047,6 +1379,136 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
               transition: 'width 0.08s, height 0.08s'
             }}
           />
+        )}
+
+        {/* CAIXA INTERATIVA DO LAÇO (MOVER E REDIMENSIONAR LIVREMENTE) */}
+        {ativo && selecaoLaco && (
+          <div
+            onPointerDown={iniciarArrastoSelecao}
+            style={{
+              position: 'absolute',
+              left: `${selecaoLaco.x}px`,
+              top: `${selecaoLaco.y}px`,
+              width: `${selecaoLaco.width}px`,
+              height: `${selecaoLaco.height}px`,
+              zIndex: 50,
+              border: '2px dashed #2196F3',
+              borderRadius: '6px',
+              backgroundColor: 'rgba(33, 150, 243, 0.06)',
+              boxShadow: '0 0 16px rgba(33, 150, 243, 0.4)',
+              touchAction: 'none',
+              userSelect: 'none',
+              WebkitUserSelect: 'none',
+              cursor: isDraggingSelecao ? 'grabbing' : 'grab'
+            }}
+          >
+            <img
+              src={selecaoLaco.dataUrl}
+              alt="Seleção livre"
+              draggable={false}
+              style={{
+                width: '100%',
+                height: '100%',
+                display: 'block',
+                pointerEvents: 'none'
+              }}
+            />
+
+            {/* Barra de ações rápidas da seleção */}
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              style={{
+                position: 'absolute',
+                ...(selecaoLaco.y < 46 ? { bottom: '-40px' } : { top: '-40px' }),
+                left: '50%',
+                transform: 'translateX(-50%)',
+                display: 'flex',
+                gap: '6px',
+                backgroundColor: '#1E1E26F2',
+                border: '1px solid #2196F3',
+                borderRadius: '20px',
+                padding: '4px 8px',
+                boxShadow: '0 4px 14px rgba(0,0,0,0.65)',
+                whiteSpace: 'nowrap',
+                zIndex: 55
+              }}
+            >
+              <button
+                onClick={confirmarSelecaoLaco}
+                style={{
+                  background: '#2E7D32',
+                  border: 'none',
+                  color: '#FFF',
+                  borderRadius: '12px',
+                  padding: '3px 9px',
+                  fontSize: '11px',
+                  cursor: 'pointer',
+                  fontWeight: 'bold'
+                }}
+                title="Fixar anotação nesta posição e tamanho"
+              >
+                ✓ Fixar
+              </button>
+              <button
+                onClick={cancelarSelecaoLaco}
+                style={{
+                  background: '#3A3A4A',
+                  border: 'none',
+                  color: '#EEE',
+                  borderRadius: '12px',
+                  padding: '3px 8px',
+                  fontSize: '11px',
+                  cursor: 'pointer'
+                }}
+                title="Cancelar e voltar à posição original"
+              >
+                ✕
+              </button>
+              <button
+                onClick={excluirSelecaoLaco}
+                style={{
+                  background: 'rgba(244, 67, 54, 0.25)',
+                  border: '1px solid #f44336',
+                  color: '#ff7961',
+                  borderRadius: '12px',
+                  padding: '3px 8px',
+                  fontSize: '11px',
+                  cursor: 'pointer'
+                }}
+                title="Apagar esta seleção"
+              >
+                🗑️
+              </button>
+            </div>
+
+            {/* Alça do canto inferior direito para aumentar/diminuir */}
+            <div
+              onPointerDown={iniciarRedimensionarSelecao}
+              style={{
+                position: 'absolute',
+                right: '-12px',
+                bottom: '-12px',
+                width: '26px',
+                height: '26px',
+                borderRadius: '50%',
+                backgroundColor: '#2196F3',
+                border: '2px solid #FFF',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#FFF',
+                fontSize: '13px',
+                fontWeight: 'bold',
+                cursor: 'nwse-resize',
+                boxShadow: '0 2px 8px rgba(0,0,0,0.65)',
+                touchAction: 'none',
+                zIndex: 55
+              }}
+              title="Arraste para aumentar ou diminuir"
+            >
+              ⤡
+            </div>
+          </div>
         )}
 
         {/* CANVAS TEMPORÁRIO (TRAÇO ATIVO COM INTERAÇÃO DO USUÁRIO) */}
