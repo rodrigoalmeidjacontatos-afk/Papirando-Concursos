@@ -13,12 +13,66 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
   const tempCanvasRef = useRef(null); // Canvas temporário para o traço ativo
   const prevSizeRef = useRef({ width: 0, height: 0 });
   
-  const [modo, setModo] = useState('caneta'); // 'caneta', 'marca_texto', 'borracha'
-  const [cor, setCor] = useState('#FFD700'); // Dourado padrão
-  const [espessuraCaneta, setEspessuraCaneta] = useState(2); // 1px a 8px
+  const CORES_DEFAULT = [
+    { label: 'Amarelo', valor: '#FFD700' },
+    { label: 'Verde', valor: '#00E676' },
+    { label: 'Vermelho', valor: '#FF1744' },
+    { label: 'Azul', valor: '#00B0FF' },
+    { label: 'Branco', valor: '#FFFFFF' }
+  ];
+
+  // Recupera configurações salvas do usuário no localStorage
+  const [modo, setModo] = useState(() => {
+    try {
+      const salvo = localStorage.getItem('papirando_lousa_modo');
+      return (salvo === 'caneta' || salvo === 'marca_texto') ? salvo : 'caneta';
+    } catch (e) {
+      return 'caneta';
+    }
+  });
+
+  const [cor, setCor] = useState(() => {
+    try {
+      return localStorage.getItem('papirando_lousa_cor') || '#FFD700';
+    } catch (e) {
+      return '#FFD700';
+    }
+  });
+
+  const [espessuraCaneta, setEspessuraCaneta] = useState(() => {
+    try {
+      const salvo = localStorage.getItem('papirando_lousa_espessura');
+      const num = Number(salvo);
+      return (num >= 1 && num <= 8) ? num : 2;
+    } catch (e) {
+      return 2;
+    }
+  });
+
   const espessuraMarcaTexto = 18; // largura ideal para grifar linha de texto
-  const [opacidadeMarcaTexto, setOpacidadeMarcaTexto] = useState(0.15); // 15% suave
-  const [dedoDesenha, setDedoDesenha] = useState(true);
+
+  const [opacidadeMarcaTexto, setOpacidadeMarcaTexto] = useState(() => {
+    try {
+      const salvo = localStorage.getItem('papirando_lousa_opacidade');
+      const num = Number(salvo);
+      return (num >= 0.05 && num <= 0.45) ? num : 0.15;
+    } catch (e) {
+      return 0.15;
+    }
+  });
+
+  const [cores, setCores] = useState(() => {
+    try {
+      const salvo = localStorage.getItem('papirando_lousa_paleta');
+      if (salvo) {
+        const parsed = JSON.parse(salvo);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {}
+    return CORES_DEFAULT;
+  });
+
+  const [dedoDesenha] = useState(true);
   const [historico, setHistorico] = useState([]);
   const [temDesenho, setTemDesenho] = useState(false);
   const [borrachaAtivaViaBotao, setBorrachaAtivaViaBotao] = useState(false);
@@ -39,13 +93,57 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
   const isEraserStrokeRef = useRef(false);
   const eraserChangedDuringStrokeRef = useRef(false);
 
-  const cores = [
-    { label: 'Amarelo', valor: '#FFD700' },
-    { label: 'Verde', valor: '#00E676' },
-    { label: 'Vermelho', valor: '#FF1744' },
-    { label: 'Azul', valor: '#00B0FF' },
-    { label: 'Branco', valor: '#FFFFFF' }
-  ];
+  // Sincroniza preferências do usuário no localStorage
+  useEffect(() => {
+    try {
+      if (modo === 'caneta' || modo === 'marca_texto') {
+        localStorage.setItem('papirando_lousa_modo', modo);
+      }
+    } catch (e) {}
+  }, [modo]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('papirando_lousa_cor', cor);
+    } catch (e) {}
+  }, [cor]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('papirando_lousa_espessura', String(espessuraCaneta));
+    } catch (e) {}
+  }, [espessuraCaneta]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('papirando_lousa_opacidade', String(opacidadeMarcaTexto));
+    } catch (e) {}
+  }, [opacidadeMarcaTexto]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('papirando_lousa_paleta', JSON.stringify(cores));
+    } catch (e) {}
+  }, [cores]);
+
+  // Ao escolher uma nova cor no seletor, substitui a cor atualmente ativa na paleta
+  const handleTrocarCor = (novaCorHex) => {
+    if (!novaCorHex) return;
+    const hex = novaCorHex.toUpperCase();
+    setCor(hex);
+
+    setCores(prev => {
+      const idx = prev.findIndex(c => c.valor.toUpperCase() === cor.toUpperCase());
+      if (idx !== -1) {
+        const novo = [...prev];
+        novo[idx] = { label: hex, valor: hex };
+        return novo;
+      }
+      const novo = [...prev];
+      novo[0] = { label: hex, valor: hex };
+      return novo;
+    });
+  };
 
   // Limpa os canvases caso o componente seja reutilizado para outra questão
   useEffect(() => {
@@ -724,23 +822,62 @@ export default function QuestaoLousaCanvas({ ativo, questaoId, onFechar, childre
           {/* Paleta de Cores */}
           {modo !== 'borracha' && (
             <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-              {cores.map(c => (
-                <div
-                  key={c.valor}
-                  onClick={() => setCor(c.valor)}
+              {cores.map((c, i) => {
+                const isSelected = cor.toUpperCase() === c.valor.toUpperCase();
+                return (
+                  <div
+                    key={`${c.valor}-${i}`}
+                    onClick={() => setCor(c.valor)}
+                    style={{
+                      width: '18px',
+                      height: '18px',
+                      borderRadius: '50%',
+                      backgroundColor: c.valor,
+                      cursor: 'pointer',
+                      border: isSelected ? '2px solid #FFF' : '1px solid rgba(0,0,0,0.5)',
+                      transform: isSelected ? 'scale(1.25)' : 'scale(1)',
+                      boxShadow: isSelected ? `0 0 8px ${c.valor}` : 'none',
+                      transition: 'transform 0.15s, box-shadow 0.15s'
+                    }}
+                    title={`Selecionar cor ${c.label || c.valor}`}
+                  />
+                );
+              })}
+
+              {/* Botão Seletor de Novas Cores (+) */}
+              <label
+                style={{
+                  position: 'relative',
+                  width: '20px',
+                  height: '20px',
+                  borderRadius: '50%',
+                  background: 'conic-gradient(red, yellow, lime, aqua, blue, magenta, red)',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  border: '1.5px solid #FFF',
+                  marginLeft: '2px',
+                  boxShadow: '0 0 5px rgba(0,0,0,0.6)'
+                }}
+                title="Escolher nova cor (substitui a cor selecionada na paleta)"
+              >
+                <input
+                  type="color"
+                  value={cor}
+                  onChange={(e) => handleTrocarCor(e.target.value)}
                   style={{
-                    width: '18px',
-                    height: '18px',
-                    borderRadius: '50%',
-                    backgroundColor: c.valor,
-                    cursor: 'pointer',
-                    border: cor === c.valor ? '2px solid #FFF' : '1px solid rgba(0,0,0,0.5)',
-                    transform: cor === c.valor ? 'scale(1.25)' : 'scale(1)',
-                    transition: 'transform 0.15s'
+                    opacity: 0,
+                    width: '100%',
+                    height: '100%',
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    cursor: 'pointer'
                   }}
-                  title={c.label}
                 />
-              ))}
+                <span style={{ fontSize: '11px', fontWeight: '900', color: '#FFF', textShadow: '0 0 3px #000', lineHeight: 1 }}>+</span>
+              </label>
             </div>
           )}
 
