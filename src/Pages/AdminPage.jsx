@@ -73,28 +73,37 @@ function AdminPage() {
     }
   }, [notificacaoVinculo]);
 
-  // Monitoramento em tempo real de sessões de usuários (Presence)
+  // Monitoramento em tempo real de sessões de usuários (Presence Global 'online-users')
   useEffect(() => {
-    if (!usuarios || usuarios.length === 0) return;
+    const ch = supabase.channel('online-users');
 
-    // Subscreve nos canais de presença dos usuários para listar conexões ativas
-    const canais = usuarios.slice(0, 50).map(u => {
-      const ch = supabase.channel(`user-sessions-${u.id}`);
-      ch.on('presence', { event: 'sync' }, () => {
-        const state = ch.presenceState();
-        const devices = Object.keys(state).map(k => (state[k] || [])[0]).filter(Boolean);
-        setSessoesAtivasPorUsuario(prev => ({
-          ...prev,
-          [u.id]: devices
-        }));
-      }).subscribe();
-      return ch;
-    });
+    const updatePresenceState = () => {
+      const state = ch.presenceState();
+      const porUsuario = {};
+
+      Object.keys(state).forEach(k => {
+        const presences = state[k] || [];
+        presences.forEach(p => {
+          if (p.userId) {
+            if (!porUsuario[p.userId]) porUsuario[p.userId] = [];
+            porUsuario[p.userId].push(p);
+          }
+        });
+      });
+
+      setSessoesAtivasPorUsuario(porUsuario);
+    };
+
+    ch.on('presence', { event: 'sync' }, updatePresenceState);
+    ch.on('presence', { event: 'join' }, updatePresenceState);
+    ch.on('presence', { event: 'leave' }, updatePresenceState);
+
+    ch.subscribe();
 
     return () => {
-      canais.forEach(ch => supabase.removeChannel(ch));
+      supabase.removeChannel(ch);
     };
-  }, [usuarios]);
+  }, []);
   
   // ========== FORMULÁRIOS ==========
   const [novaCategoria, setNovaCategoria] = useState({ nome: '', icone: '', tipo_acesso: 'livre' });

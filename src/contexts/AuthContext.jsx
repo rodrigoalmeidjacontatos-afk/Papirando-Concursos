@@ -483,50 +483,56 @@ export function AuthProvider({ children }) {
 
   // =========================================================================
   // 4. MONITORAMENTO & CONTROLE DE SESSÕES SIMULTÂNEAS (REALTIME PRESENCE)
-  // - Monitora em tempo real quantas pessoas/aparelhos estão no mesmo usuário
-  // - Suporta modo de derrubar sessão anterior ou limitar número de acessos
+  // Canal global unificado 'online-users' para que o Admin e os clientes
+  // vejam todas as presenças instantaneamente sem gargalo de múltiplos canais.
   // =========================================================================
   useEffect(() => {
-    if (!user?.id || isAdmin) return;
+    if (!user?.id) return;
 
     const deviceId = getOrCreateDeviceId();
     const deviceInfo = getDeviceInfo();
     const joinedAt = Date.now();
 
-    const presenceChannel = supabase.channel(`user-sessions-${user.id}`, {
-      config: { presence: { key: deviceId } }
+    const presenceChannel = supabase.channel('online-users', {
+      config: { presence: { key: `${user.id}_${deviceId}` } }
     });
 
     presenceChannel
       .on('presence', { event: 'sync' }, () => {
         const state = presenceChannel.presenceState();
-        const activeDevices = Object.keys(state).map(k => {
+        
+        // Filtra todos os dispositivos conectados desta mesma conta (mesmo user.id)
+        const myDevices = [];
+        Object.keys(state).forEach(k => {
           const presences = state[k] || [];
-          return presences[0] || {};
-        }).filter(d => d.deviceId);
+          presences.forEach(p => {
+            if (p.userId === user.id) {
+              myDevices.push(p);
+            }
+          });
+        });
 
-        // Se houver mais de um aparelho conectado
-        if (activeDevices.length > 1) {
-          // Lê regra configurada no app/perfil (padrão: flexível com limite)
+        // Se for admin, não aplica regras de bloqueio
+        if (isAdmin) return;
+
+        // Se houver mais de um aparelho conectado na mesma conta
+        if (myDevices.length > 1) {
           const configRegra = localStorage.getItem('papirando_sessao_regra') || 'limite_2';
 
           if (configRegra === 'derrubar_anterior') {
-            // Se um aparelho mais novo entrou, o atual mais antigo é desconectado
-            const maisNovo = activeDevices.reduce((max, d) => (d.joinedAt > max.joinedAt ? d : max), activeDevices[0]);
+            const maisNovo = myDevices.reduce((max, d) => (d.joinedAt > max.joinedAt ? d : max), myDevices[0]);
             if (maisNovo.deviceId !== deviceId && joinedAt < maisNovo.joinedAt) {
               setSessaoDesconectadaMsg('Sua conta foi conectada em outro dispositivo. Esta sessão foi desconectada.');
               supabase.auth.signOut().catch(() => {});
             }
-          } else if (configRegra === 'limite_1' && activeDevices.length > 1) {
-            // Limite de 1 tela
-            const maisAntigo = activeDevices.reduce((min, d) => (d.joinedAt < min.joinedAt ? d : min), activeDevices[0]);
+          } else if (configRegra === 'limite_1' && myDevices.length > 1) {
+            const maisAntigo = myDevices.reduce((min, d) => (d.joinedAt < min.joinedAt ? d : min), myDevices[0]);
             if (deviceId !== maisAntigo.deviceId) {
               setSessaoDesconectadaMsg('Limite de conexões atingido (máximo 1 aparelho simultâneo).');
               supabase.auth.signOut().catch(() => {});
             }
-          } else if (configRegra === 'limite_2' && activeDevices.length > 2) {
-            // Limite de 2 telas
-            const maisAntigos = [...activeDevices].sort((a, b) => a.joinedAt - b.joinedAt).slice(0, 2);
+          } else if (configRegra === 'limite_2' && myDevices.length > 2) {
+            const maisAntigos = [...myDevices].sort((a, b) => a.joinedAt - b.joinedAt).slice(0, 2);
             const souPermitido = maisAntigos.some(d => d.deviceId === deviceId);
             if (!souPermitido) {
               setSessaoDesconectadaMsg('Limite de 2 aparelhos simultâneos atingido nesta conta.');
