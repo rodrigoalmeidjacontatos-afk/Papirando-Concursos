@@ -13,6 +13,7 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
   const [noCaderno, setNoCaderno] = useState(false);
   const [salvandoChute, setSalvandoChute] = useState(false);
   const [modoLousa, setModoLousa] = useState(false);
+  const [copiado, setCopiado] = useState(false);
 
   useEffect(() => {
     // Resetar estado quando mudar de questão (se renderizado no mesmo componente)
@@ -274,6 +275,78 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
   const corAcerto = '#4CAF50';
   const corErro = '#F44336';
 
+  const formatarTextoLimpo = (htmlOuTexto) => {
+    if (!htmlOuTexto) return '';
+    let t = String(htmlOuTexto);
+    // Tratar quebras comuns
+    t = t.replace(/<br\s*\/?>/gi, '\n');
+    t = t.replace(/<\/p>/gi, '\n\n');
+    t = t.replace(/<\/div>/gi, '\n');
+    t = t.replace(/<\/li>/gi, '\n');
+    // Remover outras tags html
+    t = t.replace(/<[^>]+>/g, '');
+    // Entidades HTML comuns
+    t = t.replace(/&nbsp;/g, ' ')
+         .replace(/&amp;/g, '&')
+         .replace(/&lt;/g, '<')
+         .replace(/&gt;/g, '>')
+         .replace(/&quot;/g, '"')
+         .replace(/&#39;/g, "'");
+    return t.replace(/\n{3,}/g, '\n\n').trim();
+  };
+
+  const copiarQuestao = async () => {
+    try {
+      const cabecalho = [];
+      if (numero || questao.numero_questao) cabecalho.push(`Questão ${numero || questao.numero_questao}`);
+      if (questao.disciplina) cabecalho.push(questao.disciplina);
+      if (questao.assunto) cabecalho.push(questao.assunto);
+      
+      const meta = [questao.banca, questao.ano, questao.orgao, questao.cargo].filter(Boolean).join(' - ');
+      
+      let textoCompleto = '';
+      if (cabecalho.length > 0) textoCompleto += `${cabecalho.join(' > ')}\n`;
+      if (meta) textoCompleto += `${meta}\n`;
+      if (textoCompleto) textoCompleto += '\n';
+
+      if (questao.texto_associado) {
+        textoCompleto += `[Texto Associado]\n${formatarTextoLimpo(questao.texto_associado)}\n\n`;
+      }
+
+      if (questao.enunciado) {
+        textoCompleto += `${formatarTextoLimpo(questao.enunciado)}\n\n`;
+      }
+
+      if (alternativas && alternativas.length > 0) {
+        alternativas.forEach(alt => {
+          if (alt.texto) {
+            textoCompleto += `${alt.letra}) ${formatarTextoLimpo(alt.texto)}\n`;
+          }
+        });
+      }
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(textoCompleto.trim());
+      } else {
+        // Fallback para navegadores antigos ou sem permissão direta
+        const textarea = document.createElement('textarea');
+        textarea.value = textoCompleto.trim();
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+      }
+
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 2500);
+    } catch (err) {
+      console.error('Erro ao copiar questão:', err);
+      alert('Não foi possível copiar automaticamente.');
+    }
+  };
+
   return (
     <div 
       style={{
@@ -336,8 +409,45 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
           )}
         </div>
 
-        {/* Ações à Direita: Botão Lousa / Rascunho / Tablet / Caneta + Favorito */}
+        {/* Ações à Direita: Botão Copiar Questão + Botão Lousa / Rascunho + Favorito */}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <button
+            onClick={copiarQuestao}
+            style={{
+              background: copiado ? 'rgba(76, 175, 80, 0.15)' : 'rgba(255, 255, 255, 0.05)',
+              border: `1px solid ${copiado ? '#4CAF50' : '#444'}`,
+              borderRadius: '6px',
+              color: copiado ? '#81C784' : '#CCC',
+              padding: '4px 10px',
+              cursor: 'pointer',
+              fontSize: '12px',
+              fontWeight: '600',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              transition: 'all 0.2s ease',
+              boxShadow: copiado ? '0 0 10px rgba(76, 175, 80, 0.25)' : 'none'
+            }}
+            title="Copiar texto da questão e alternativas para colar no ChatGPT, Claude ou outra IA"
+          >
+            {copiado ? (
+              <>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12"/>
+                </svg>
+                <span>Copiado!</span>
+              </>
+            ) : (
+              <>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                </svg>
+                <span>Copiar Questão</span>
+              </>
+            )}
+          </button>
+
           <button
             onClick={() => setModoLousa(v => !v)}
             style={{
