@@ -1616,6 +1616,30 @@ function AulaPage() {
               </div>
             )}
 
+            {/* Botão Atalho Banco de Questões (Abre em Nova Guia) */}
+            <button
+              onClick={() => window.open('/questoes', '_blank', 'noopener,noreferrer')}
+              title="Abrir Banco de Questões em uma nova guia para resolver questões enquanto assiste a aula"
+              style={{
+                ...styles.backButton,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                backgroundColor: 'rgba(33, 150, 243, 0.12)',
+                borderColor: 'rgba(33, 150, 243, 0.4)',
+                color: '#64B5F6',
+                fontWeight: '600'
+              }}
+              className="back-btn"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10"></circle>
+                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+                <line x1="12" y1="17" x2="12.01" y2="17"></line>
+              </svg>
+              <span>Questões ↗</span>
+            </button>
+
             <button 
               onClick={() => navigate(`/preparatorio/${carreiraId}/${preparatorioId}`)} 
               style={styles.backButton}
@@ -2294,6 +2318,21 @@ function AulaPage() {
                     style={{...styles.subTabButton, ...(activeSubTab === 'pdf' ? styles.subTabActive : {})}}
                   >
                     PDF
+                  </button>
+                  <button 
+                    onClick={() => window.open('/questoes', '_blank', 'noopener,noreferrer')} 
+                    title="Abrir Banco de Questões em uma nova guia para treinar os assuntos"
+                    style={{
+                      ...styles.subTabButton,
+                      backgroundColor: 'rgba(33, 150, 243, 0.15)',
+                      borderColor: 'rgba(33, 150, 243, 0.4)',
+                      color: '#90CAF9',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px'
+                    }}
+                  >
+                    Questões ↗
                   </button>
                 </div>
               </div>
