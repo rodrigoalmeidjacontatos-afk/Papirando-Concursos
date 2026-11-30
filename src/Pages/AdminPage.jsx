@@ -72,6 +72,29 @@ function AdminPage() {
       return () => clearTimeout(t);
     }
   }, [notificacaoVinculo]);
+
+  // Monitoramento em tempo real de sessões de usuários (Presence)
+  useEffect(() => {
+    if (!usuarios || usuarios.length === 0) return;
+
+    // Subscreve nos canais de presença dos usuários para listar conexões ativas
+    const canais = usuarios.slice(0, 50).map(u => {
+      const ch = supabase.channel(`user-sessions-${u.id}`);
+      ch.on('presence', { event: 'sync' }, () => {
+        const state = ch.presenceState();
+        const devices = Object.keys(state).map(k => (state[k] || [])[0]).filter(Boolean);
+        setSessoesAtivasPorUsuario(prev => ({
+          ...prev,
+          [u.id]: devices
+        }));
+      }).subscribe();
+      return ch;
+    });
+
+    return () => {
+      canais.forEach(ch => supabase.removeChannel(ch));
+    };
+  }, [usuarios]);
   
   // ========== FORMULÁRIOS ==========
   const [novaCategoria, setNovaCategoria] = useState({ nome: '', icone: '', tipo_acesso: 'livre' });
@@ -128,6 +151,12 @@ function AdminPage() {
   const [carreiraAcessoId, setCarreiraAcessoId] = useState('');
   const [abaModalAcesso, setAbaModalAcesso] = useState('combo'); // 'combo' | 'individual'
   const [carreirasSelecionadasCombo, setCarreirasSelecionadasCombo] = useState([]);
+
+  // ========== CONTROLE DE SESSÕES SIMULTÂNEAS (MULTIPLOS ACESSOS) ==========
+  const [sessoesAtivasPorUsuario, setSessoesAtivasPorUsuario] = useState({});
+  const [regraSessaoGlobal, setRegraSessaoGlobal] = useState(() => {
+    return localStorage.getItem('papirando_sessao_regra') || 'limite_2';
+  });
 
   // ========== FUNÇÕES DE USUÁRIOS ==========
   const buscarUsuarios = async () => {
@@ -4314,22 +4343,46 @@ function AdminPage() {
                   <h2 style={{color: '#fff', margin: 0}}>Gerenciar Usuários</h2>
                   <span style={{color: '#888', fontSize: '13px'}}>Total de {usuariosFiltrados.length} usuário(s) encontrados</span>
                 </div>
-                <input
-                  type="text"
-                  placeholder="🔍 Buscar por e-mail ou nome..."
-                  value={buscaUsuario}
-                  onChange={(e) => setBuscaUsuario(e.target.value)}
-                  style={{
-                    padding: '10px 16px',
-                    borderRadius: '8px',
-                    border: '1px solid #444',
-                    backgroundColor: '#111',
-                    color: '#FFF',
-                    width: '320px',
-                    outline: 'none',
-                    fontSize: '14px'
-                  }}
-                />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                  {/* Seletor de Regra de Sessão Simultânea */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', backgroundColor: '#111', padding: '6px 12px', borderRadius: '8px', border: '1px solid #333' }}>
+                    <span style={{ fontSize: '12px', color: '#AAA' }}>Regra de Sessões:</span>
+                    <select
+                      value={regraSessaoGlobal}
+                      onChange={(e) => {
+                        const novaRegra = e.target.value;
+                        setRegraSessaoGlobal(novaRegra);
+                        localStorage.setItem('papirando_sessao_regra', novaRegra);
+                      }}
+                      style={{
+                        backgroundColor: '#222', color: '#FFF', border: '1px solid #444',
+                        padding: '4px 8px', borderRadius: '6px', fontSize: '12px', outline: 'none', cursor: 'pointer'
+                      }}
+                    >
+                      <option value="monitorar">1. Apenas Monitorar (Não derruba)</option>
+                      <option value="derrubar_anterior">2. Derrubar sessão anterior (Estilo Netflix)</option>
+                      <option value="limite_1">3. Bloquear se exceder 1 aparelho</option>
+                      <option value="limite_2">4. Bloquear se exceder 2 aparelhos</option>
+                    </select>
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="🔍 Buscar por e-mail ou nome..."
+                    value={buscaUsuario}
+                    onChange={(e) => setBuscaUsuario(e.target.value)}
+                    style={{
+                      padding: '10px 16px',
+                      borderRadius: '8px',
+                      border: '1px solid #444',
+                      backgroundColor: '#111',
+                      color: '#FFF',
+                      width: '280px',
+                      outline: 'none',
+                      fontSize: '14px'
+                    }}
+                  />
+                </div>
               </div>
               {carregandoUsuarios ? (
                 <div style={{color: '#AAA'}}>Carregando usuários...</div>
@@ -4367,6 +4420,35 @@ function AdminPage() {
                               <span style={{color: '#666', fontSize: '11px', marginTop: '4px'}}>
                                 Cadastro: {new Date(u.created_at).toLocaleDateString('pt-BR')}
                               </span>
+
+                              {/* INDICADOR DE SESSÕES SIMULTÂNEAS EM TEMPO REAL */}
+                              {(() => {
+                                const sessoes = sessoesAtivasPorUsuario[u.id] || [];
+                                const total = sessoes.length;
+                                if (total === 0) return null;
+                                const alertaMultiplo = total > 1;
+                                return (
+                                  <div style={{
+                                    display: 'inline-flex', alignItems: 'center', gap: '6px',
+                                    marginTop: '6px', padding: '3px 8px', borderRadius: '6px',
+                                    backgroundColor: alertaMultiplo ? 'rgba(244,67,54,0.15)' : 'rgba(76,175,80,0.15)',
+                                    border: `1px solid ${alertaMultiplo ? '#F44336' : '#4CAF50'}`,
+                                    width: 'fit-content'
+                                  }}>
+                                    <span style={{
+                                      width: '7px', height: '7px', borderRadius: '50%',
+                                      backgroundColor: alertaMultiplo ? '#F44336' : '#4CAF50',
+                                      display: 'inline-block'
+                                    }} />
+                                    <span style={{
+                                      fontSize: '11px', fontWeight: 'bold',
+                                      color: alertaMultiplo ? '#EF5350' : '#81C784'
+                                    }}>
+                                      {total === 1 ? '1 dispositivo online' : `⚠️ ${total} dispositivos conectados`}
+                                    </span>
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </td>
                           

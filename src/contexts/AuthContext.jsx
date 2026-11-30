@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { supabase } from '../services/supabase';
+import { getOrCreateDeviceId, getDeviceInfo } from '../utils/sessionHelper';
 
 const AuthContext = createContext(null);
 
@@ -57,6 +58,8 @@ export function AuthProvider({ children }) {
     }
   });
 
+  // Alerta de sessão desconectada por novo login em outro aparelho
+  const [sessaoDesconectadaMsg, setSessaoDesconectadaMsg] = useState(null);
   // Semáforo para evitar requisições concorrentes idênticas
   const carregandoPerfilRef = useRef(false);
 
@@ -467,6 +470,78 @@ export function AuthProvider({ children }) {
     return () => clearTimeout(timer);
   }, [dataExpiracao, user, carregarPerfil]);
 
+  // =========================================================================
+  // 4. MONITORAMENTO & CONTROLE DE SESSÕES SIMULTÂNEAS (REALTIME PRESENCE)
+  // - Monitora em tempo real quantas pessoas/aparelhos estão no mesmo usuário
+  // - Suporta modo de derrubar sessão anterior ou limitar número de acessos
+  // =========================================================================
+  useEffect(() => {
+    if (!user?.id || isAdmin) return;
+
+    const deviceId = getOrCreateDeviceId();
+    const deviceInfo = getDeviceInfo();
+    const joinedAt = Date.now();
+
+    const presenceChannel = supabase.channel(`user-sessions-${user.id}`, {
+      config: { presence: { key: deviceId } }
+    });
+
+    presenceChannel
+      .on('presence', { event: 'sync' }, () => {
+        const state = presenceChannel.presenceState();
+        const activeDevices = Object.keys(state).map(k => {
+          const presences = state[k] || [];
+          return presences[0] || {};
+        }).filter(d => d.deviceId);
+
+        // Se houver mais de um aparelho conectado
+        if (activeDevices.length > 1) {
+          // Lê regra configurada no app/perfil (padrão: flexível com limite)
+          const configRegra = localStorage.getItem('papirando_sessao_regra') || 'limite_2';
+
+          if (configRegra === 'derrubar_anterior') {
+            // Se um aparelho mais novo entrou, o atual mais antigo é desconectado
+            const maisNovo = activeDevices.reduce((max, d) => (d.joinedAt > max.joinedAt ? d : max), activeDevices[0]);
+            if (maisNovo.deviceId !== deviceId && joinedAt < maisNovo.joinedAt) {
+              setSessaoDesconectadaMsg('Sua conta foi conectada em outro dispositivo. Esta sessão foi desconectada.');
+              supabase.auth.signOut().catch(() => {});
+            }
+          } else if (configRegra === 'limite_1' && activeDevices.length > 1) {
+            // Limite de 1 tela
+            const maisAntigo = activeDevices.reduce((min, d) => (d.joinedAt < min.joinedAt ? d : min), activeDevices[0]);
+            if (deviceId !== maisAntigo.deviceId) {
+              setSessaoDesconectadaMsg('Limite de conexões atingido (máximo 1 aparelho simultâneo).');
+              supabase.auth.signOut().catch(() => {});
+            }
+          } else if (configRegra === 'limite_2' && activeDevices.length > 2) {
+            // Limite de 2 telas
+            const maisAntigos = [...activeDevices].sort((a, b) => a.joinedAt - b.joinedAt).slice(0, 2);
+            const souPermitido = maisAntigos.some(d => d.deviceId === deviceId);
+            if (!souPermitido) {
+              setSessaoDesconectadaMsg('Limite de 2 aparelhos simultâneos atingido nesta conta.');
+              supabase.auth.signOut().catch(() => {});
+            }
+          }
+        }
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          await presenceChannel.track({
+            deviceId,
+            deviceInfo,
+            userId: user.id,
+            email: user.email,
+            joinedAt,
+            onlineAt: new Date().toISOString()
+          });
+        }
+      });
+
+    return () => {
+      supabase.removeChannel(presenceChannel);
+    };
+  }, [user, isAdmin]);
+
   const handleLogout = async () => {
     console.log('[AuthContext] Executando logout completo...');
     try {
@@ -528,9 +603,50 @@ export function AuthProvider({ children }) {
     setPlanoUsuario,
     refreshAuth: () => carregarPerfil(user),
     handleLogout,
+    sessaoDesconectadaMsg,
+    fecharAlertaSessao: () => {
+      setSessaoDesconectadaMsg(null);
+      window.location.href = '/login';
+    }
   };
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {sessaoDesconectadaMsg && (
+        <div style={{
+          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+          backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 99999,
+          display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px'
+        }}>
+          <div style={{
+            backgroundColor: '#1C1C20', border: '1px solid #E50914', borderRadius: '16px',
+            padding: '32px', maxWidth: '440px', textAlign: 'center', color: '#FFF',
+            boxShadow: '0 10px 40px rgba(229,9,20,0.3)'
+          }}>
+            <div style={{ fontSize: '48px', marginBottom: '16px' }}>📱🔒</div>
+            <h3 style={{ fontSize: '20px', fontWeight: 'bold', margin: '0 0 12px' }}>Acesso Simultâneo Detectado</h3>
+            <p style={{ color: '#BBB', fontSize: '14px', lineHeight: '1.6', marginBottom: '24px' }}>
+              {sessaoDesconectadaMsg}
+            </p>
+            <button
+              onClick={() => {
+                setSessaoDesconectadaMsg(null);
+                window.location.href = '/login';
+              }}
+              style={{
+                backgroundColor: '#E50914', color: '#FFF', border: 'none',
+                padding: '12px 28px', borderRadius: '8px', fontWeight: 'bold',
+                cursor: 'pointer', fontSize: '15px'
+              }}
+            >
+              Fazer Login Novamente
+            </button>
+          </div>
+        </div>
+      )}
+      {children}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth() {
