@@ -7,7 +7,16 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const location = useLocation();
 
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(() => {
+    try {
+      const authKey = Object.keys(localStorage).find(k => k.startsWith('sb-') && k.endsWith('-auth-token'));
+      if (authKey) {
+        const parsed = JSON.parse(localStorage.getItem(authKey) || '{}');
+        return parsed?.user || null;
+      }
+    } catch (e) {}
+    return null;
+  });
   const [planoUsuario, setPlanoUsuario] = useState(() => {
     try {
       const cached = localStorage.getItem('papirando_plano_cache');
@@ -51,9 +60,10 @@ export function AuthProvider({ children }) {
   const [authLoading, setAuthLoading] = useState(() => {
     try {
       const hasSbSession = Object.keys(localStorage).some(k => k.startsWith('sb-') && k.endsWith('-auth-token'));
-      return !hasSbSession;
+      // Se tem token no storage, mantém true apenas até getSession() confirmar (ou cair no timeout de 4s)
+      return hasSbSession ? true : false;
     } catch (e) {
-      return true;
+      return false;
     }
   });
 

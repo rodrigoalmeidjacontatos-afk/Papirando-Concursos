@@ -2,7 +2,6 @@ import React, { Component } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
-import PlanProtectedRoute from './components/PlanProtectedRoute';
 import Home from './Pages/Home';
 import CategoriaPage from './Pages/CategoriaPage';
 import CarreiraPage from './Pages/CarreiraPage';
@@ -74,9 +73,9 @@ function App() {
               <Route path="/carreira/:carreiraId" element={<CarreiraPage />} />
               <Route path="/preparatorio/:carreiraId/:preparatorioId" element={<PreparatorioViewPage />} />
               <Route path="/aula/:carreiraId/:preparatorioId/:disciplinaId/:moduloId/:aulaId" element={<AulaPage />} />
-              <Route path="/questoes" element={<PlanProtectedRoute><QuestoesPage /></PlanProtectedRoute>} />
-              <Route path="/desempenho-questoes" element={<PlanProtectedRoute><DesempenhoQuestoesPage /></PlanProtectedRoute>} />
-              <Route path="/caderno-erros" element={<PlanProtectedRoute><CadernoErrosPage /></PlanProtectedRoute>} />
+              <Route path="/questoes" element={<ProtectedRoute><QuestoesPage /></ProtectedRoute>} />
+              <Route path="/desempenho-questoes" element={<ProtectedRoute><DesempenhoQuestoesPage /></ProtectedRoute>} />
+              <Route path="/caderno-erros" element={<ProtectedRoute><CadernoErrosPage /></ProtectedRoute>} />
 
               {/* ── Admin — exige apenas login ───────────────────────────────── */}
               <Route path="/admin" element={<ProtectedRoute><AdminPage /></ProtectedRoute>} />
