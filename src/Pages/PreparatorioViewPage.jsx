@@ -306,16 +306,53 @@ function PreparatorioViewPage() {
     );
   }
 
-  // Imagem de fundo fixa (soldado SWAT - Pinterest)
-  const bgImage = '/images/bg-swat.jpg';
-
-  const temCursoLiberado = 
+  // ── Paywall: preparatório não gratuito + sem plano ──────────────────────────
+  const temCursoLiberado =
     Array.isArray(preparatoriosLiberados) && (
       preparatoriosLiberados.includes(`${carreiraId}:${preparatorioId}`) ||
       preparatoriosLiberados.includes(`*:${preparatorioId}`)
     );
 
-  const temAcessoBloqueadoAoCurso = !isAdmin && planoUsuario !== 'premium' && !temCursoLiberado;
+  if (!preparatorio.gratuito && !isAdmin && (!user || (planoUsuario === 'basico' && !temCursoLiberado))) {
+    return (
+      <div style={{ minHeight: '100vh', backgroundColor: '#0A0A0A', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+        <div style={{
+          backgroundColor: '#1A1A1A', borderRadius: '20px', padding: '48px 56px',
+          textAlign: 'center', border: '1px solid rgba(229,9,20,0.3)',
+          boxShadow: '0 0 60px rgba(229,9,20,0.1)', maxWidth: '440px', width: '100%'
+        }}>
+          <div style={{ fontSize: '56px', marginBottom: '16px', filter: 'drop-shadow(0 0 16px rgba(229,9,20,0.5))' }}>🔒</div>
+          <div style={{ fontSize: '10px', fontWeight: 'bold', letterSpacing: '3px', color: '#ffb300', backgroundColor: 'rgba(255,179,0,0.1)', border: '1px solid rgba(255,179,0,0.3)', padding: '4px 16px', borderRadius: '999px', display: 'inline-block', marginBottom: '20px' }}>
+            🔒 ÁREA DE ASSINANTES
+          </div>
+          <h2 style={{ color: '#FFF', margin: '0 0 12px', fontSize: '22px', fontWeight: 'bold' }}>Conteúdo Exclusivo</h2>
+          <p style={{ color: '#AAA', fontSize: '14px', margin: '0 0 28px', lineHeight: '1.7' }}>
+            Este preparatório é restrito a assinantes.<br/>
+            {!user ? 'Faça login para verificar seu acesso.' : 'Adquira um plano para desbloquear todo o conteúdo.'}
+          </p>
+          <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
+            <button
+              onClick={() => navigate(!user ? '/login' : '/planos')}
+              style={{ padding: '12px 28px', backgroundColor: '#E50914', border: 'none', color: '#FFF', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '15px', boxShadow: '0 4px 20px rgba(229,9,20,0.4)' }}
+            >
+              {!user ? '→ Fazer Login' : '→ Ver Planos'}
+            </button>
+            <button
+              onClick={() => navigate(`/carreira/${carreiraId}`)}
+              style={{ padding: '12px 28px', backgroundColor: 'transparent', border: '1px solid #333', color: '#AAA', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '14px' }}
+            >
+              ← Voltar
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Imagem de fundo fixa (soldado SWAT - Pinterest)
+  const bgImage = '/images/bg-swat.jpg';
+
+  const temAcessoBloqueadoAoCurso = !isAdmin && !preparatorio.gratuito && planoUsuario !== 'premium' && !temCursoLiberado;
 
   return (
     <div style={styles.container}>

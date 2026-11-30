@@ -69,10 +69,11 @@ function App() {
               <Route path="/" element={<Home />} />
               <Route path="/categoria/:categoriaId" element={<CategoriaPage />} />
 
-              {/* ── Rotas de conteúdo — exigem login + plano médio/premium ─── */}
-              <Route path="/carreira/:carreiraId" element={<PlanProtectedRoute><CarreiraPage /></PlanProtectedRoute>} />
-              <Route path="/preparatorio/:carreiraId/:preparatorioId" element={<PlanProtectedRoute><PreparatorioViewPage /></PlanProtectedRoute>} />
-              <Route path="/aula/:carreiraId/:preparatorioId/:disciplinaId/:moduloId/:aulaId" element={<PlanProtectedRoute><AulaPage /></PlanProtectedRoute>} />
+              {/* ── Rotas de conteúdo — acesso parcial para não-assinantes (preps gratuitos)
+                  A validação de plano é feita internamente em cada página ───────── */}
+              <Route path="/carreira/:carreiraId" element={<CarreiraPage />} />
+              <Route path="/preparatorio/:carreiraId/:preparatorioId" element={<PreparatorioViewPage />} />
+              <Route path="/aula/:carreiraId/:preparatorioId/:disciplinaId/:moduloId/:aulaId" element={<AulaPage />} />
               <Route path="/questoes" element={<PlanProtectedRoute><QuestoesPage /></PlanProtectedRoute>} />
               <Route path="/desempenho-questoes" element={<PlanProtectedRoute><DesempenhoQuestoesPage /></PlanProtectedRoute>} />
               <Route path="/caderno-erros" element={<PlanProtectedRoute><CadernoErrosPage /></PlanProtectedRoute>} />

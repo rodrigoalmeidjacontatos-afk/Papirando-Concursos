@@ -114,13 +114,15 @@ function CarreiraPage() {
           .map(p => p.id);
       }
 
-      return null;
-    } else {
-      // Usuário não logado
-      if (tipoAcesso === 'restrito' || tipoAcesso === 'admin') {
-        return [];
+      // Plano básico sem acesso especial: apenas preparatórios gratuitos ficam acessíveis
+      if (planoUsuario === 'basico' && !isAdmin) {
+        return preparatorios.filter(p => p.gratuito).map(p => p.id);
       }
-      return null;
+
+      return null; // premium ou admin: acesso total
+    } else {
+      // Usuário não logado: apenas preparatórios marcados como gratuitos são acessíveis
+      return preparatorios.filter(p => p.gratuito).map(p => p.id);
     }
   }, [user, tipoAcesso, isAdmin, planoUsuario, preparatoriosLiberados, preparatorios, carreiraId]);
 
@@ -257,7 +259,13 @@ function CarreiraPage() {
                     border: temAcesso ? '1px solid #1c1c1f' : '1px solid rgba(229,9,20,0.2)',
                   }}
                   className={`hover-card-preparatorio${mostrarNovidade ? ' gold-card' : ''}`}
-                  onClick={() => { if (temAcesso) navigate(`/preparatorio/${carreiraId}/${prep.id}`); }}
+                  onClick={() => {
+                    if (temAcesso) {
+                      navigate(`/preparatorio/${carreiraId}/${prep.id}`);
+                    } else {
+                      navigate(!user ? '/login' : '/planos');
+                    }
+                  }}
                 >
                   {mostrarNovidade && (
                     <div style={{
@@ -268,6 +276,19 @@ function CarreiraPage() {
                       boxShadow: '0 2px 8px rgba(255,215,0,0.6)'
                     }}>
                       🆕 NOVO
+                    </div>
+                  )}
+
+                  {/* Badge GRÁTIS para preparatórios de acesso livre */}
+                  {prep.gratuito && (
+                    <div style={{
+                      position: 'absolute', top: '10px', left: '10px', zIndex: 10,
+                      backgroundColor: '#16a34a', color: '#FFF',
+                      fontSize: '10px', fontWeight: 'bold', padding: '3px 8px',
+                      borderRadius: '20px', letterSpacing: '0.5px',
+                      boxShadow: '0 2px 8px rgba(22,163,74,0.5)'
+                    }}>
+                      ✅ GRÁTIS
                     </div>
                   )}
 

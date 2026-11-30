@@ -72,6 +72,7 @@ function AulaPage() {
   const [docsDoPreparatorio, setDocsDoPreparatorio] = useState([]);
   const [prepNome, setPrepNome] = useState('');
   const [prepLogo, setPrepLogo] = useState('');
+  const [prepGratuito, setPrepGratuito] = useState(false);
 
   const timerRef = useRef(null);
   const progressIntervalRef = useRef(null);
@@ -258,7 +259,7 @@ function AulaPage() {
             ? supabase.from('disciplinas').select('*').eq('id', disciplinaId).single()
             : Promise.resolve({ data: disciplina }),
           supabase.from('disciplinas').select('*').eq('preparatorio_id', preparatorioId),
-          supabase.from('preparatorios').select('nome, logo').eq('id', preparatorioId).single(),
+          supabase.from('preparatorios').select('nome, logo, gratuito').eq('id', preparatorioId).single(),
           supabase.from('modulos').select('*').eq('disciplina_id', browsingDisciplinaId),
           supabase.from('aulas').select('*').eq('modulo_id', browsingModuloId).order('ordem', { ascending: true })
         ]);
@@ -282,6 +283,7 @@ function AulaPage() {
         if (prepObj) {
           setPrepNome(prepObj.nome || '');
           setPrepLogo(prepObj.logo || '');
+          setPrepGratuito(prepObj.gratuito ?? false);
         }
 
         const normalizar = (lista) => (lista || []).map(a => ({
@@ -1494,8 +1496,10 @@ function AulaPage() {
     );
 
   const isBloqueada = 
-    (nivelAula === 'premium' && planoUsuario !== 'premium') ||
-    (planoUsuario !== 'premium' && !temCursoLiberado);
+    !prepGratuito && (
+      (nivelAula === 'premium' && planoUsuario !== 'premium') ||
+      (planoUsuario !== 'premium' && !temCursoLiberado)
+    );
 
   if (isBloqueada && !isAdmin) {
     return (
