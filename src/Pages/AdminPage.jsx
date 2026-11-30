@@ -72,38 +72,6 @@ function AdminPage() {
       return () => clearTimeout(t);
     }
   }, [notificacaoVinculo]);
-
-  // Monitoramento em tempo real de sessões de usuários (Presence Global 'online-users')
-  useEffect(() => {
-    const ch = supabase.channel('online-users');
-
-    const updatePresenceState = () => {
-      const state = ch.presenceState();
-      const porUsuario = {};
-
-      Object.keys(state).forEach(k => {
-        const presences = state[k] || [];
-        presences.forEach(p => {
-          if (p.userId) {
-            if (!porUsuario[p.userId]) porUsuario[p.userId] = [];
-            porUsuario[p.userId].push(p);
-          }
-        });
-      });
-
-      setSessoesAtivasPorUsuario(porUsuario);
-    };
-
-    ch.on('presence', { event: 'sync' }, updatePresenceState);
-    ch.on('presence', { event: 'join' }, updatePresenceState);
-    ch.on('presence', { event: 'leave' }, updatePresenceState);
-
-    ch.subscribe();
-
-    return () => {
-      supabase.removeChannel(ch);
-    };
-  }, []);
   
   // ========== FORMULÁRIOS ==========
   const [novaCategoria, setNovaCategoria] = useState({ nome: '', icone: '', tipo_acesso: 'livre' });
@@ -160,12 +128,6 @@ function AdminPage() {
   const [carreiraAcessoId, setCarreiraAcessoId] = useState('');
   const [abaModalAcesso, setAbaModalAcesso] = useState('combo'); // 'combo' | 'individual'
   const [carreirasSelecionadasCombo, setCarreirasSelecionadasCombo] = useState([]);
-
-  // ========== CONTROLE DE SESSÕES SIMULTÂNEAS (MULTIPLOS ACESSOS) ==========
-  const [sessoesAtivasPorUsuario, setSessoesAtivasPorUsuario] = useState({});
-  const [regraSessaoGlobal, setRegraSessaoGlobal] = useState(() => {
-    return localStorage.getItem('papirando_sessao_regra') || 'limite_2';
-  });
 
   // ========== FUNÇÕES DE USUÁRIOS ==========
   const buscarUsuarios = async () => {
@@ -644,7 +606,7 @@ function AdminPage() {
 
   // Carregar quando abrir a aba
   useEffect(() => {
-    if (activeMenu === 'usuarios' || activeMenu === 'sessoes') {
+    if (activeMenu === 'usuarios') {
       buscarUsuarios();
     } else if (activeMenu === 'metricas') {
       carregarMetricasNegocio();
@@ -2152,7 +2114,6 @@ function AdminPage() {
     { id: 'vincular', nome: '🔗 Vincular', icone: '🔗' },
     { id: 'documentos', nome: '📄 Documentos', icone: '📄' },
     { id: 'usuarios', nome: '👥 Usuários', icone: '👥' },
-    { id: 'sessoes', nome: '📱 Sessões Ativas', icone: '📱' },
     { id: 'metricas', nome: '📊 Indicadores', icone: '📊' },
     { id: 'config_abas', nome: '⚙️ Abas do Site', icone: '⚙️' },
     { id: 'metricas_questoes', nome: '📈 Métricas (Questões)', icone: '📈' },
@@ -4353,46 +4314,22 @@ function AdminPage() {
                   <h2 style={{color: '#fff', margin: 0}}>Gerenciar Usuários</h2>
                   <span style={{color: '#888', fontSize: '13px'}}>Total de {usuariosFiltrados.length} usuário(s) encontrados</span>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-                  {/* Seletor de Regra de Sessão Simultânea */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', backgroundColor: '#111', padding: '6px 12px', borderRadius: '8px', border: '1px solid #333' }}>
-                    <span style={{ fontSize: '12px', color: '#AAA' }}>Regra de Sessões:</span>
-                    <select
-                      value={regraSessaoGlobal}
-                      onChange={(e) => {
-                        const novaRegra = e.target.value;
-                        setRegraSessaoGlobal(novaRegra);
-                        localStorage.setItem('papirando_sessao_regra', novaRegra);
-                      }}
-                      style={{
-                        backgroundColor: '#222', color: '#FFF', border: '1px solid #444',
-                        padding: '4px 8px', borderRadius: '6px', fontSize: '12px', outline: 'none', cursor: 'pointer'
-                      }}
-                    >
-                      <option value="monitorar">1. Apenas Monitorar (Não derruba)</option>
-                      <option value="derrubar_anterior">2. Derrubar sessão anterior (Estilo Netflix)</option>
-                      <option value="limite_1">3. Bloquear se exceder 1 aparelho</option>
-                      <option value="limite_2">4. Bloquear se exceder 2 aparelhos</option>
-                    </select>
-                  </div>
-
-                  <input
-                    type="text"
-                    placeholder="🔍 Buscar por e-mail ou nome..."
-                    value={buscaUsuario}
-                    onChange={(e) => setBuscaUsuario(e.target.value)}
-                    style={{
-                      padding: '10px 16px',
-                      borderRadius: '8px',
-                      border: '1px solid #444',
-                      backgroundColor: '#111',
-                      color: '#FFF',
-                      width: '280px',
-                      outline: 'none',
-                      fontSize: '14px'
-                    }}
-                  />
-                </div>
+                <input
+                  type="text"
+                  placeholder="🔍 Buscar por e-mail ou nome..."
+                  value={buscaUsuario}
+                  onChange={(e) => setBuscaUsuario(e.target.value)}
+                  style={{
+                    padding: '10px 16px',
+                    borderRadius: '8px',
+                    border: '1px solid #444',
+                    backgroundColor: '#111',
+                    color: '#FFF',
+                    width: '320px',
+                    outline: 'none',
+                    fontSize: '14px'
+                  }}
+                />
               </div>
               {carregandoUsuarios ? (
                 <div style={{color: '#AAA'}}>Carregando usuários...</div>
@@ -4430,35 +4367,6 @@ function AdminPage() {
                               <span style={{color: '#666', fontSize: '11px', marginTop: '4px'}}>
                                 Cadastro: {new Date(u.created_at).toLocaleDateString('pt-BR')}
                               </span>
-
-                              {/* INDICADOR DE SESSÕES SIMULTÂNEAS EM TEMPO REAL */}
-                              {(() => {
-                                const sessoes = sessoesAtivasPorUsuario[u.id] || [];
-                                const total = sessoes.length;
-                                if (total === 0) return null;
-                                const alertaMultiplo = total > 1;
-                                return (
-                                  <div style={{
-                                    display: 'inline-flex', alignItems: 'center', gap: '6px',
-                                    marginTop: '6px', padding: '3px 8px', borderRadius: '6px',
-                                    backgroundColor: alertaMultiplo ? 'rgba(244,67,54,0.15)' : 'rgba(76,175,80,0.15)',
-                                    border: `1px solid ${alertaMultiplo ? '#F44336' : '#4CAF50'}`,
-                                    width: 'fit-content'
-                                  }}>
-                                    <span style={{
-                                      width: '7px', height: '7px', borderRadius: '50%',
-                                      backgroundColor: alertaMultiplo ? '#F44336' : '#4CAF50',
-                                      display: 'inline-block'
-                                    }} />
-                                    <span style={{
-                                      fontSize: '11px', fontWeight: 'bold',
-                                      color: alertaMultiplo ? '#EF5350' : '#81C784'
-                                    }}>
-                                      {total === 1 ? '1 dispositivo online' : `⚠️ ${total} dispositivos conectados`}
-                                    </span>
-                                  </div>
-                                );
-                              })()}
                             </div>
                           </td>
                           
@@ -4679,164 +4587,6 @@ function AdminPage() {
                 </div>
               )}
             </div>
-            );
-          })()}
-
-          {activeMenu === 'sessoes' && (() => {
-            const listaAlunosComSessao = usuarios.map(u => {
-              const sessoes = sessoesAtivasPorUsuario[u.id] || [];
-              return { ...u, sessoes, qtd: sessoes.length };
-            }).sort((a, b) => b.qtd - a.qtd);
-
-            const totalOnline = listaAlunosComSessao.filter(a => a.qtd > 0).length;
-            const comMultiplos = listaAlunosComSessao.filter(a => a.qtd > 1);
-
-            return (
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, flexWrap: 'wrap', gap: '16px' }}>
-                  <div>
-                    <h2 style={{ color: '#fff', margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <span>📱</span> Monitoramento de Sessões e Aparelhos
-                    </h2>
-                    <span style={{ color: '#888', fontSize: '13px' }}>
-                      {totalOnline} aluno(s) com aparelhos conectados agora • {comMultiplos.length} com múltiplos acessos
-                    </span>
-                  </div>
-
-                  {/* Configuração de Regra Global */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', backgroundColor: '#18181C', padding: '8px 16px', borderRadius: '10px', border: '1px solid #333' }}>
-                    <span style={{ fontSize: '13px', color: '#AAA', fontWeight: 'bold' }}>Regra Ativa:</span>
-                    <select
-                      value={regraSessaoGlobal}
-                      onChange={(e) => {
-                        const novaRegra = e.target.value;
-                        setRegraSessaoGlobal(novaRegra);
-                        localStorage.setItem('papirando_sessao_regra', novaRegra);
-                      }}
-                      style={{
-                        backgroundColor: '#0F0F12', color: '#FFF', border: '1px solid #444',
-                        padding: '6px 12px', borderRadius: '8px', fontSize: '13px', outline: 'none', cursor: 'pointer'
-                      }}
-                    >
-                      <option value="monitorar">1. Apenas Monitorar (Não derruba ninguém)</option>
-                      <option value="derrubar_anterior">2. Derrubar sessão anterior (Estilo Netflix)</option>
-                      <option value="limite_1">3. Bloquear se tentar mais de 1 aparelho</option>
-                      <option value="limite_2">4. Bloquear se tentar mais de 2 aparelhos (Recomendado)</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Cards de Resumo */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '24px' }}>
-                  <div style={{ backgroundColor: '#18181C', border: '1px solid #2A2A30', borderRadius: '12px', padding: '16px' }}>
-                    <div style={{ color: '#888', fontSize: '12px' }}>Total de Alunos Online</div>
-                    <div style={{ color: '#4CAF50', fontSize: '26px', fontWeight: 'bold', marginTop: '6px' }}>{totalOnline}</div>
-                  </div>
-                  <div style={{ backgroundColor: '#18181C', border: `1px solid ${comMultiplos.length > 0 ? '#F44336' : '#2A2A30'}`, borderRadius: '12px', padding: '16px' }}>
-                    <div style={{ color: '#888', fontSize: '12px' }}>Acessos Simultâneos / Suspeitos</div>
-                    <div style={{ color: comMultiplos.length > 0 ? '#EF5350' : '#FFF', fontSize: '26px', fontWeight: 'bold', marginTop: '6px' }}>
-                      {comMultiplos.length > 0 ? `⚠️ ${comMultiplos.length}` : '0'}
-                    </div>
-                  </div>
-                  <div style={{ backgroundColor: '#18181C', border: '1px solid #2A2A30', borderRadius: '12px', padding: '16px' }}>
-                    <div style={{ color: '#888', fontSize: '12px' }}>Modo de Segurança</div>
-                    <div style={{ color: '#64B5F6', fontSize: '14px', fontWeight: 'bold', marginTop: '10px' }}>
-                      {regraSessaoGlobal === 'monitorar' && 'Apenas Monitorando'}
-                      {regraSessaoGlobal === 'derrubar_anterior' && 'Derrubando Sessão Anterior'}
-                      {regraSessaoGlobal === 'limite_1' && 'Máximo 1 Tela Simultânea'}
-                      {regraSessaoGlobal === 'limite_2' && 'Máximo 2 Telas Simultâneas'}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Tabela de Dispositivos Conectados */}
-                <div style={{ overflowX: 'auto', backgroundColor: '#1A1A1A', borderRadius: '12px', padding: '16px', border: '1px solid #333' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', color: '#FFF' }}>
-                    <thead>
-                      <tr style={{ borderBottom: '1px solid #333', textAlign: 'left' }}>
-                        <th style={{ padding: '12px', color: '#AAA', fontWeight: '500' }}>Aluno</th>
-                        <th style={{ padding: '12px', color: '#AAA', fontWeight: '500' }}>Plano</th>
-                        <th style={{ padding: '12px', color: '#AAA', fontWeight: '500' }}>Aparelhos Conectados</th>
-                        <th style={{ padding: '12px', color: '#AAA', fontWeight: '500' }}>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {listaAlunosComSessao.length === 0 ? (
-                        <tr>
-                          <td colSpan="4" style={{ padding: '24px', textAlign: 'center', color: '#888' }}>
-                            Carregando alunos...
-                          </td>
-                        </tr>
-                      ) : (
-                        listaAlunosComSessao.map(u => {
-                          const online = u.qtd > 0;
-                          const suspeito = u.qtd > 1;
-
-                          return (
-                            <tr key={u.id} style={{ borderBottom: '1px solid #26262A', backgroundColor: suspeito ? 'rgba(244, 67, 54, 0.05)' : 'transparent' }}>
-                              <td style={{ padding: '14px 12px' }}>
-                                <div style={{ fontWeight: '600', fontSize: '14px' }}>{u.email}</div>
-                                {(u.nome || u.display_name) && (
-                                  <div style={{ color: '#90CAF9', fontSize: '12px', marginTop: '2px' }}>👤 {u.nome || u.display_name}</div>
-                                )}
-                              </td>
-                              <td style={{ padding: '14px 12px' }}>
-                                <span style={{
-                                  padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold', textTransform: 'uppercase',
-                                  backgroundColor: u.plano === 'premium' ? 'rgba(76,175,80,0.15)' : u.plano === 'medio' ? 'rgba(33,150,243,0.15)' : 'rgba(255,152,0,0.15)',
-                                  color: u.plano === 'premium' ? '#81C784' : u.plano === 'medio' ? '#64B5F6' : '#FFB74D'
-                                }}>
-                                  {u.plano || 'basico'}
-                                </span>
-                              </td>
-                              <td style={{ padding: '14px 12px' }}>
-                                {u.qtd === 0 ? (
-                                  <span style={{ color: '#666', fontSize: '13px' }}>Nenhum aparelho ativo</span>
-                                ) : (
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                    {u.sessoes.map((s, idx) => (
-                                      <div key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#DDD' }}>
-                                        <span>📲</span>
-                                        <span>{s.deviceInfo || 'Dispositivo'}</span>
-                                        {s.onlineAt && (
-                                          <span style={{ color: '#777', fontSize: '11px' }}>
-                                            • Visto: {new Date(s.onlineAt).toLocaleTimeString('pt-BR')}
-                                          </span>
-                                        )}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </td>
-                              <td style={{ padding: '14px 12px' }}>
-                                {u.qtd === 0 ? (
-                                  <span style={{ color: '#666', fontSize: '12px' }}>⚪ Offline</span>
-                                ) : suspeito ? (
-                                  <span style={{
-                                    display: 'inline-flex', alignItems: 'center', gap: '6px',
-                                    backgroundColor: 'rgba(244,67,54,0.15)', border: '1px solid #F44336',
-                                    color: '#EF5350', padding: '4px 10px', borderRadius: '20px', fontSize: '12px', fontWeight: 'bold'
-                                  }}>
-                                    ⚠️ {u.qtd} Aparelhos Usando Juntos
-                                  </span>
-                                ) : (
-                                  <span style={{
-                                    display: 'inline-flex', alignItems: 'center', gap: '6px',
-                                    backgroundColor: 'rgba(76,175,80,0.15)', border: '1px solid #4CAF50',
-                                    color: '#81C784', padding: '4px 10px', borderRadius: '20px', fontSize: '12px', fontWeight: 'bold'
-                                  }}>
-                                    🟢 1 Aparelho Online
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
             );
           })()}
 
