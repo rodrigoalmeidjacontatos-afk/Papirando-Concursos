@@ -2,6 +2,7 @@ import React, { Component } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
+import PlanProtectedRoute from './components/PlanProtectedRoute';
 import Home from './Pages/Home';
 import CategoriaPage from './Pages/CategoriaPage';
 import CarreiraPage from './Pages/CarreiraPage';
@@ -58,23 +59,28 @@ function App() {
         <ErrorBoundary>
           <div style={{ backgroundColor: '#0A0A0A', minHeight: '100vh', color: '#F5F5F5' }}>
             <Routes>
-              {/* Rotas públicas — acessíveis sem login */}
+              {/* ── Rotas públicas — sem login ───────────────────────────────── */}
               <Route path="/login" element={<LoginPage />} />
               <Route path="/planos" element={<PlanosPage />} />
               <Route path="/documentos" element={<DocumentosPage />} />
 
-              {/* Rotas protegidas — exigem usuário autenticado */}
-              <Route path="/" element={<ProtectedRoute><Home /></ProtectedRoute>} />
-              <Route path="/categoria/:categoriaId" element={<ProtectedRoute><CategoriaPage /></ProtectedRoute>} />
-              <Route path="/carreira/:carreiraId" element={<ProtectedRoute><CarreiraPage /></ProtectedRoute>} />
-              <Route path="/preparatorio/:carreiraId/:preparatorioId" element={<ProtectedRoute><PreparatorioViewPage /></ProtectedRoute>} />
-              <Route path="/aula/:carreiraId/:preparatorioId/:disciplinaId/:moduloId/:aulaId" element={<ProtectedRoute><AulaPage /></ProtectedRoute>} />
-              <Route path="/admin" element={<ProtectedRoute><AdminPage /></ProtectedRoute>} />
-              <Route path="/questoes" element={<ProtectedRoute><QuestoesPage /></ProtectedRoute>} />
-              <Route path="/desempenho-questoes" element={<ProtectedRoute><DesempenhoQuestoesPage /></ProtectedRoute>} />
-              <Route path="/caderno-erros" element={<ProtectedRoute><CadernoErrosPage /></ProtectedRoute>} />
+              {/* Home e categorias: acesso livre para qualquer visitante
+                  (vitrine das carreiras disponíveis na plataforma) */}
+              <Route path="/" element={<Home />} />
+              <Route path="/categoria/:categoriaId" element={<CategoriaPage />} />
 
-              {/* Rota catch-all para evitar telas pretas/em branco em links inválidos */}
+              {/* ── Rotas de conteúdo — exigem login + plano médio/premium ─── */}
+              <Route path="/carreira/:carreiraId" element={<PlanProtectedRoute><CarreiraPage /></PlanProtectedRoute>} />
+              <Route path="/preparatorio/:carreiraId/:preparatorioId" element={<PlanProtectedRoute><PreparatorioViewPage /></PlanProtectedRoute>} />
+              <Route path="/aula/:carreiraId/:preparatorioId/:disciplinaId/:moduloId/:aulaId" element={<PlanProtectedRoute><AulaPage /></PlanProtectedRoute>} />
+              <Route path="/questoes" element={<PlanProtectedRoute><QuestoesPage /></PlanProtectedRoute>} />
+              <Route path="/desempenho-questoes" element={<PlanProtectedRoute><DesempenhoQuestoesPage /></PlanProtectedRoute>} />
+              <Route path="/caderno-erros" element={<PlanProtectedRoute><CadernoErrosPage /></PlanProtectedRoute>} />
+
+              {/* ── Admin — exige apenas login ───────────────────────────────── */}
+              <Route path="/admin" element={<ProtectedRoute><AdminPage /></ProtectedRoute>} />
+
+              {/* Rota catch-all — links inválidos voltam para home */}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </div>
