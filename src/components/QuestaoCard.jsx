@@ -3,7 +3,7 @@ import { supabase } from '../services/supabase';
 import QuestaoLousaCanvas from './QuestaoLousaCanvas';
 import QuestaoComentarios from './QuestaoComentarios';
 
-export default function QuestaoCard({ questao, numero, userEmail, userId, onRespondeu }) {
+export default function QuestaoCard({ questao, numero, userEmail, userId, onRespondeu, ultimaResposta }) {
   const [eliminadas, setEliminadas] = useState([]);
   const [respostaMarcada, setRespostaMarcada] = useState(null);
   const [status, setStatus] = useState(null); // 'acertou', 'errou', ou null
@@ -23,6 +23,7 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
   const [erroReporte, setErroReporte] = useState('');
   const [mostrarComentariosAlunos, setMostrarComentariosAlunos] = useState(false);
   const [qtdComentariosAlunos, setQtdComentariosAlunos] = useState(0);
+  const [ultimaRespostaLocal, setUltimaRespostaLocal] = useState(null);
 
   useEffect(() => {
     // Resetar estado quando mudar de questão (se renderizado no mesmo componente)
@@ -56,6 +57,38 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
 
     checkSeFavorita();
   }, [questao.id, userEmail]);
+
+  useEffect(() => {
+    if (ultimaResposta === 'loading') return;
+    if (ultimaResposta !== undefined) {
+      setUltimaRespostaLocal(ultimaResposta);
+      return;
+    }
+
+    let ativo = true;
+    if (!userEmail || !questao?.id) {
+      setUltimaRespostaLocal(null);
+      return;
+    }
+
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from('questoes_respostas')
+          .select('questao_id, alternativa_marcada, correta, created_at')
+          .eq('user_email', userEmail)
+          .eq('questao_id', questao.id)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (ativo) setUltimaRespostaLocal(data || null);
+      } catch (e) {
+        console.error(e);
+      }
+    })();
+
+    return () => { ativo = false; };
+  }, [questao.id, userEmail, ultimaResposta]);
 
   const toggleFavorito = async () => {
     if (!userEmail) return alert("Faça login para favoritar.");
@@ -265,7 +298,13 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
       }
       
       setStatus(correta ? 'acertou' : 'errou');
-      if (onRespondeu) onRespondeu({ ...questao, acertou: correta });
+      setUltimaRespostaLocal({
+        questao_id: questao.id,
+        alternativa_marcada: respostaMarcada,
+        correta,
+        created_at: new Date().toISOString()
+      });
+      if (onRespondeu) onRespondeu({ ...questao, acertou: correta, alternativa_marcada: respostaMarcada });
     } catch (error) {
       console.error('Erro ao salvar resposta', error);
       alert('Erro ao salvar sua resposta.');
@@ -418,6 +457,24 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
     }
   };
 
+  const isResolvida = Boolean(ultimaRespostaLocal);
+  const foiAcertoUltima = ultimaRespostaLocal?.correta;
+
+  const formatarAltMarcada = (letra) => {
+    if (!letra) return '—';
+    if (isCertoErrado) {
+      if (letra === 'A') return 'Certo';
+      if (letra === 'B') return 'Errado';
+    }
+    return `Alternativa ${letra}`;
+  };
+
+  const formatarDataResposta = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    return `${d.toLocaleDateString('pt-BR')} às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+  };
+
   return (
     <div 
       style={{
@@ -425,18 +482,26 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
         backgroundColor: '#1E1E24',
         borderRadius: '12px',
         marginBottom: '20px',
-        border: modoLousa ? '1px solid #FFD700' : '1px solid #333',
+        border: modoLousa
+          ? '1px solid #FFD700'
+          : isResolvida
+            ? `1.5px solid ${foiAcertoUltima ? 'rgba(76, 175, 80, 0.55)' : 'rgba(255, 152, 0, 0.55)'}`
+            : '1px solid #333',
         color: '#FFF',
-        boxShadow: modoLousa ? '0 4px 18px rgba(255, 215, 0, 0.15)' : '0 4px 12px rgba(0,0,0,0.2)',
+        boxShadow: modoLousa
+          ? '0 4px 18px rgba(255, 215, 0, 0.15)'
+          : isResolvida
+            ? `0 4px 16px ${foiAcertoUltima ? 'rgba(76, 175, 80, 0.12)' : 'rgba(255, 152, 0, 0.12)'}`
+            : '0 4px 12px rgba(0,0,0,0.2)',
         overflow: 'hidden',
         transition: 'border 0.2s, box-shadow 0.2s'
       }}>
-      {/* HEADER DA QUESTÃO - LINHA 1: Número | Badge ID | Breadcrumb */}
+      {/* HEADER DA QUESTÃO - LINHA 1: Número | Badge ID | Badge Resolvida | Breadcrumb */}
       <div style={{
         display: 'flex', alignItems: 'center', gap: '10px',
         padding: '10px 16px',
         borderBottom: '1px solid #333',
-        backgroundColor: '#25252D',
+        backgroundColor: isResolvida ? '#23292C' : '#25252D',
         flexWrap: 'wrap'
       }}>
         {/* Badge ID PC */}
@@ -452,6 +517,28 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
         {(numero || questao.numero_questao) && (
           <div style={{ backgroundColor: corPrimaria, color: '#FFF', fontWeight: 'bold', padding: '6px 12px', borderRadius: '4px', fontSize: '14px', letterSpacing: '0.5px' }}>
             Questão {numero || questao.numero_questao}
+          </div>
+        )}
+        {/* Badge de Destaque: Questão já resolvida */}
+        {isResolvida && (
+          <div
+            title={`Resolvida em ${formatarDataResposta(ultimaRespostaLocal.created_at)}`}
+            style={{
+              backgroundColor: foiAcertoUltima ? 'rgba(76, 175, 80, 0.2)' : 'rgba(255, 152, 0, 0.2)',
+              border: `1px solid ${foiAcertoUltima ? '#4CAF50' : '#FF9800'}`,
+              color: foiAcertoUltima ? '#81C784' : '#FFB74D',
+              fontWeight: '800',
+              padding: '5px 11px',
+              borderRadius: '20px',
+              fontSize: '12px',
+              letterSpacing: '0.5px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px'
+            }}
+          >
+            <span>✓</span>
+            <span>RESOLVIDA</span>
           </div>
         )}
 
@@ -584,6 +671,40 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
           </span>
         )}
       </div>
+
+      {/* FAIXA DE DESTAQUE DA ÚLTIMA RESPOSTA (quando já resolvida) */}
+      {isResolvida && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '10px',
+            padding: '8px 16px',
+            backgroundColor: foiAcertoUltima ? 'rgba(76, 175, 80, 0.1)' : 'rgba(255, 152, 0, 0.1)',
+            borderBottom: `1px solid ${foiAcertoUltima ? 'rgba(76, 175, 80, 0.25)' : 'rgba(255, 152, 0, 0.25)'}`,
+            fontSize: '12.5px'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+            <span style={{ color: foiAcertoUltima ? '#81C784' : '#FFB74D', fontWeight: '700' }}>
+              {foiAcertoUltima ? '✅ Acertou na última tentativa' : '❌ Errou na última tentativa'}
+            </span>
+            <span style={{ color: '#DDD' }}>
+              Última resposta:{' '}
+              <strong style={{ color: '#FFF', backgroundColor: 'rgba(255,255,255,0.08)', padding: '2px 8px', borderRadius: '4px' }}>
+                {formatarAltMarcada(ultimaRespostaLocal.alternativa_marcada)}
+              </strong>
+            </span>
+          </div>
+          {ultimaRespostaLocal.created_at && (
+            <span style={{ color: '#AAA', fontSize: '12px' }}>
+              🗓️ Respondida em <strong style={{ color: '#DDD' }}>{formatarDataResposta(ultimaRespostaLocal.created_at)}</strong>
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Camada Lousa / Rascunho Digital envolvendo apenas o conteúdo (mantém alinhamento fixo ao fechar) */}
       <QuestaoLousaCanvas 

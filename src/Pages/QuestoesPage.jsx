@@ -52,6 +52,8 @@ export default function QuestoesPage() {
   const [paginaAtual, setPaginaAtual] = useState(1);
   const [porPagina, setPorPagina] = useState(10);
   const [totalQuestoes, setTotalQuestoes] = useState(0);
+  const [respostasMap, setRespostasMap] = useState({});
+  const [respostasLoaded, setRespostasLoaded] = useState(false);
 
   // Opções para os filtros dinâmicos
   const [opcoesFiltro, setOpcoesFiltro] = useState({
@@ -145,6 +147,46 @@ export default function QuestoesPage() {
   useEffect(() => {
     fetchQuestoes();
   }, [filtros, paginaAtual, porPagina]);
+
+  // Busca em lote a última resposta do usuário para as questões da página atual
+  useEffect(() => {
+    let ativo = true;
+    if (!user?.email || questoes.length === 0) {
+      setRespostasMap({});
+      setRespostasLoaded(true);
+      return;
+    }
+
+    setRespostasLoaded(false);
+    (async () => {
+      try {
+        const ids = questoes.map(q => q.id).filter(Boolean);
+        const { data, error } = await supabase
+          .from('questoes_respostas')
+          .select('questao_id, alternativa_marcada, correta, created_at')
+          .eq('user_email', user.email)
+          .in('questao_id', ids)
+          .order('created_at', { ascending: false });
+
+        if (!ativo) return;
+        const map = {};
+        if (!error && data) {
+          data.forEach(r => {
+            if (!map[r.questao_id]) {
+              map[r.questao_id] = r;
+            }
+          });
+        }
+        setRespostasMap(map);
+      } catch (e) {
+        console.error('Erro ao buscar histórico de respostas:', e);
+      } finally {
+        if (ativo) setRespostasLoaded(true);
+      }
+    })();
+
+    return () => { ativo = false; };
+  }, [questoes, user?.email]);
 
   const fetchQuestoes = async () => {
     setLoading(true);
@@ -419,6 +461,20 @@ export default function QuestoesPage() {
                   numero={((paginaAtual - 1) * porPagina) + index + 1}
                   userEmail={user?.email}
                   userId={user?.id}
+                  ultimaResposta={respostasLoaded ? (respostasMap[q.id] || null) : 'loading'}
+                  onRespondeu={(info) => {
+                    if (info?.id) {
+                      setRespostasMap(prev => ({
+                        ...prev,
+                        [info.id]: {
+                          questao_id: info.id,
+                          alternativa_marcada: info.alternativa_marcada,
+                          correta: info.acertou,
+                          created_at: new Date().toISOString()
+                        }
+                      }));
+                    }
+                  }}
                 />
               ))}
 
