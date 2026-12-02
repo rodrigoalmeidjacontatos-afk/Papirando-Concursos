@@ -14,6 +14,12 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
   const [salvandoChute, setSalvandoChute] = useState(false);
   const [modoLousa, setModoLousa] = useState(false);
   const [copiado, setCopiado] = useState(false);
+  const [modalReporteAberto, setModalReporteAberto] = useState(false);
+  const [motivoReporte, setMotivoReporte] = useState('Gabarito incorreto');
+  const [comentarioReporte, setComentarioReporte] = useState('');
+  const [enviandoReporte, setEnviandoReporte] = useState(false);
+  const [reporteEnviado, setReporteEnviado] = useState(false);
+  const [erroReporte, setErroReporte] = useState('');
 
   useEffect(() => {
     // Resetar estado quando mudar de questão (se renderizado no mesmo componente)
@@ -22,6 +28,11 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
     setStatus(null);
     setMostrarComentario(false);
     setNoCaderno(false);
+    setModalReporteAberto(false);
+    setMotivoReporte('Gabarito incorreto');
+    setComentarioReporte('');
+    setReporteEnviado(false);
+    setErroReporte('');
 
     const checkSeFavorita = async () => {
       if (!userEmail) return;
@@ -344,6 +355,61 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
     } catch (err) {
       console.error('Erro ao copiar questão:', err);
       alert('Não foi possível copiar automaticamente.');
+    }
+  };
+
+  const MOTIVOS_REPORTE = [
+    'Gabarito incorreto',
+    'Enunciado com erro ou incompleto',
+    'Alternativas erradas ou faltando',
+    'Explicação / comentário incorreto',
+    'Disciplina ou assunto incorreto',
+    'Outro erro'
+  ];
+
+  const enviarReporte = async (e) => {
+    e.preventDefault();
+    if (!userEmail) {
+      setErroReporte('Faça login para reportar um erro na questão.');
+      return;
+    }
+    if (!comentarioReporte.trim()) {
+      setErroReporte('Por favor, descreva o erro encontrado no campo de comentário.');
+      return;
+    }
+
+    setEnviandoReporte(true);
+    setErroReporte('');
+    try {
+      const { error } = await supabase
+        .from('questoes_reportes')
+        .insert([{
+          questao_id: questao.id,
+          user_id: userId || null,
+          user_email: userEmail,
+          motivo: motivoReporte,
+          comentario: comentarioReporte.trim(),
+          status: 'pendente'
+        }]);
+
+      if (error) {
+        const msg = String(error.message || '');
+        if (error.code === 'PGRST205' || error.code === '42P01' || msg.includes('questoes_reportes')) {
+          setErroReporte('Tabela de reportes ainda não configurada no banco de dados. Contate o administrador.');
+        } else {
+          setErroReporte('Erro ao enviar reporte: ' + msg);
+        }
+        return;
+      }
+
+      setReporteEnviado(true);
+      setComentarioReporte('');
+      setModalReporteAberto(false);
+    } catch (err) {
+      console.error('Erro ao reportar questão:', err);
+      setErroReporte('Não foi possível enviar o reporte. Tente novamente.');
+    } finally {
+      setEnviandoReporte(false);
     }
   };
 
@@ -784,6 +850,34 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
             </div>
           )}
         </div>
+
+        {/* Botão Reportar Erro (sempre visível à direita na barra de ações) */}
+        <button
+          onClick={() => {
+            setErroReporte('');
+            setModalReporteAberto(true);
+          }}
+          style={{
+            position: 'relative',
+            zIndex: 35,
+            backgroundColor: reporteEnviado ? 'rgba(76, 175, 80, 0.12)' : 'rgba(255, 152, 0, 0.08)',
+            color: reporteEnviado ? '#81C784' : '#FFB74D',
+            border: `1px solid ${reporteEnviado ? '#4CAF50' : 'rgba(255, 152, 0, 0.35)'}`,
+            padding: '8px 14px',
+            borderRadius: '8px',
+            cursor: 'pointer',
+            fontSize: '12px',
+            fontWeight: '600',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            transition: 'all 0.2s'
+          }}
+          title="Informar erro no enunciado, alternativas, gabarito ou explicação"
+        >
+          <span>{reporteEnviado ? '✓' : '🚩'}</span>
+          <span>{reporteEnviado ? 'Erro Reportado' : 'Reportar Erro'}</span>
+        </button>
       </div>
 
       </QuestaoLousaCanvas>
@@ -815,6 +909,131 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
               {questao.referencia_legal}
             </div>
           )}
+        </div>
+      )}
+
+      {/* MODAL REPORTAR ERRO NA QUESTÃO */}
+      {modalReporteAberto && (
+        <div
+          onClick={() => !enviandoReporte && setModalReporteAberto(false)}
+          style={{
+            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.78)',
+            backdropFilter: 'blur(4px)',
+            zIndex: 9999,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            padding: '16px'
+          }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              backgroundColor: '#1E1E24',
+              border: '1px solid rgba(255, 152, 0, 0.4)',
+              borderRadius: '14px',
+              padding: '24px',
+              maxWidth: '480px',
+              width: '100%',
+              color: '#FFF',
+              boxShadow: '0 20px 60px rgba(0,0,0,0.85)'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 style={{ margin: 0, fontSize: '18px', display: 'flex', alignItems: 'center', gap: '8px', color: '#FFB74D' }}>
+                <span>🚩</span> Reportar Erro na Questão
+              </h3>
+              <button
+                type="button"
+                onClick={() => !enviandoReporte && setModalReporteAberto(false)}
+                style={{ background: 'none', border: 'none', color: '#888', cursor: 'pointer', fontSize: '20px', lineHeight: 1 }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div style={{
+              fontSize: '12px', color: '#AAA', marginBottom: '16px',
+              padding: '8px 12px', backgroundColor: '#141419', borderRadius: '8px', border: '1px solid #2A2A35'
+            }}>
+              {questao.id && (
+                <strong style={{ color: '#90CAF9', fontFamily: 'monospace', marginRight: '8px' }}>
+                  PC-{questao.id.substring(0, 6).toUpperCase()}
+                </strong>
+              )}
+              <span>{[questao.disciplina, questao.banca, questao.ano].filter(Boolean).join(' • ')}</span>
+            </div>
+
+            <form onSubmit={enviarReporte}>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: '#CCC', marginBottom: '6px' }}>
+                Qual o tipo de erro?
+              </label>
+              <select
+                value={motivoReporte}
+                onChange={e => setMotivoReporte(e.target.value)}
+                style={{
+                  width: '100%', padding: '10px 12px', borderRadius: '8px',
+                  border: '1px solid #444', backgroundColor: '#141419', color: '#FFF',
+                  fontSize: '14px', marginBottom: '14px', outline: 'none'
+                }}
+              >
+                {MOTIVOS_REPORTE.map(m => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: '#CCC', marginBottom: '6px' }}>
+                Comentário / Detalhes do erro *
+              </label>
+              <textarea
+                value={comentarioReporte}
+                onChange={e => setComentarioReporte(e.target.value)}
+                placeholder="Descreva o erro encontrado (ex: gabarito alterado, erro de digitação na alternativa B, texto cortado...)"
+                rows={4}
+                style={{
+                  width: '100%', padding: '10px 12px', borderRadius: '8px',
+                  border: '1px solid #444', backgroundColor: '#141419', color: '#FFF',
+                  fontSize: '14px', resize: 'vertical', boxSizing: 'border-box',
+                  outline: 'none', lineHeight: '1.5'
+                }}
+              />
+
+              {erroReporte && (
+                <div style={{
+                  marginTop: '10px', padding: '10px 12px', borderRadius: '8px',
+                  backgroundColor: 'rgba(244, 67, 54, 0.12)', border: '1px solid rgba(244, 67, 54, 0.4)',
+                  color: '#FF8A80', fontSize: '13px'
+                }}>
+                  {erroReporte}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '18px' }}>
+                <button
+                  type="button"
+                  disabled={enviandoReporte}
+                  onClick={() => setModalReporteAberto(false)}
+                  style={{
+                    backgroundColor: 'transparent', border: '1px solid #555', color: '#CCC',
+                    padding: '9px 18px', borderRadius: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: '600'
+                  }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={enviandoReporte}
+                  style={{
+                    backgroundColor: '#FF9800', border: 'none', color: '#000',
+                    padding: '9px 20px', borderRadius: '8px',
+                    cursor: enviandoReporte ? 'not-allowed' : 'pointer',
+                    fontSize: '13px', fontWeight: 'bold', opacity: enviandoReporte ? 0.7 : 1
+                  }}
+                >
+                  {enviandoReporte ? 'Enviando...' : 'Enviar Reporte'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

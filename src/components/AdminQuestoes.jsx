@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '../services/supabase';
 import Papa from 'papaparse';
+import AdminReportesQuestoes from './AdminReportesQuestoes';
 
 // Busca IDs no banco por prefixo UUID de forma otimizada para grande volume
 async function buscarIdsPorPrefixoUUID(prefixo) {
@@ -65,6 +66,10 @@ export default function AdminQuestoes() {
   const [assuntoDestino, setAssuntoDestino] = useState('');
   const [mesclandoAssunto, setMesclandoAssunto] = useState(false);
   const [mapaDisciplinaAssuntos, setMapaDisciplinaAssuntos] = useState([]);
+
+  // Modal Erros Reportados
+  const [modalReportesAberto, setModalReportesAberto] = useState(false);
+  const [qtdReportesPendentes, setQtdReportesPendentes] = useState(0);
 
   const [opcoesDisciplina, setOpcoesDisciplina] = useState([]);
   const [opcoesAssunto, setOpcoesAssunto] = useState([]);
@@ -149,6 +154,15 @@ export default function AdminQuestoes() {
 
   useEffect(() => {
     carregarOpcoesAutocomplete();
+    (async () => {
+      try {
+        const { count, error } = await supabase
+          .from('questoes_reportes')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'pendente');
+        if (!error && typeof count === 'number') setQtdReportesPendentes(count);
+      } catch (e) {}
+    })();
   }, [carregarOpcoesAutocomplete]);
 
   const fetchQuestoes = useCallback(async (pg = pagina, buscaFiltro = buscaAtiva) => {
@@ -664,9 +678,27 @@ export default function AdminQuestoes() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: '12px' }}>
         <h2 style={{color: '#fff', margin: 0}}>Gerenciar Banco de Questões</h2>
-        <div style={{ display: 'flex', gap: '12px' }}>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <button
+            onClick={() => setModalReportesAberto(true)}
+            style={{
+              backgroundColor: qtdReportesPendentes > 0 ? '#E53935' : '#333',
+              color: '#FFF',
+              padding: '10px 16px',
+              border: qtdReportesPendentes > 0 ? '1px solid #FF8A80' : '1px solid #555',
+              borderRadius: '6px',
+              cursor: 'pointer',
+              fontWeight: 'bold',
+              fontSize: '13px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+          >
+            🚩 Erros Reportados {qtdReportesPendentes > 0 ? `(${qtdReportesPendentes})` : ''}
+          </button>
         <div style={{ display: 'flex', gap: '8px' }}>
             <button onClick={baixarModeloMultiplaEscolha} style={{ backgroundColor: '#555', color: '#FFF', padding: '10px 16px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px' }}>
               📥 Modelo Múltipla Escolha
@@ -733,6 +765,14 @@ export default function AdminQuestoes() {
           </button>
         </div>
       </div>
+
+      {/* MODAL DE ERROS REPORTADOS */}
+      <AdminReportesQuestoes
+        aberto={modalReportesAberto}
+        onFechar={() => setModalReportesAberto(false)}
+        onEditarQuestao={editarQuestao}
+        onAtualizarContagem={setQtdReportesPendentes}
+      />
 
       {/* MODAL DE MESCLAR DISCIPLINAS EM LOTE */}
       {modalMesclarAberto && (
