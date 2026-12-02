@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../services/supabase';
 import QuestaoLousaCanvas from './QuestaoLousaCanvas';
 import QuestaoComentarios from './QuestaoComentarios';
@@ -24,6 +24,8 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
   const [mostrarComentariosAlunos, setMostrarComentariosAlunos] = useState(false);
   const [qtdComentariosAlunos, setQtdComentariosAlunos] = useState(0);
   const [ultimaRespostaLocal, setUltimaRespostaLocal] = useState(null);
+  const statusRef = useRef(null);
+  statusRef.current = status;
 
   useEffect(() => {
     // Resetar estado quando mudar de questão (se renderizado no mesmo componente)
@@ -39,6 +41,7 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
     setErroReporte('');
     setMostrarComentariosAlunos(false);
     setQtdComentariosAlunos(0);
+    statusRef.current = null;
 
     const checkSeFavorita = async () => {
       if (!userEmail) return;
@@ -59,6 +62,8 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
   }, [questao.id, userEmail]);
 
   useEffect(() => {
+    // Não sobrescreve a última resposta anterior enquanto o usuário acabou de responder nesta sessão
+    if (statusRef.current !== null) return;
     if (ultimaResposta === 'loading') return;
     if (ultimaResposta !== undefined) {
       setUltimaRespostaLocal(ultimaResposta);
@@ -298,12 +303,6 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
       }
       
       setStatus(correta ? 'acertou' : 'errou');
-      setUltimaRespostaLocal({
-        questao_id: questao.id,
-        alternativa_marcada: respostaMarcada,
-        correta,
-        created_at: new Date().toISOString()
-      });
       if (onRespondeu) onRespondeu({ ...questao, acertou: correta, alternativa_marcada: respostaMarcada });
     } catch (error) {
       console.error('Erro ao salvar resposta', error);
@@ -457,8 +456,8 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
     }
   };
 
-  const isResolvida = Boolean(ultimaRespostaLocal);
-  const foiAcertoUltima = ultimaRespostaLocal?.correta;
+  const isResolvida = Boolean(ultimaRespostaLocal) || Boolean(status);
+  const foiAcertoUltima = status ? status === 'acertou' : ultimaRespostaLocal?.correta;
 
   const formatarAltMarcada = (letra) => {
     if (!letra) return '—';
@@ -517,28 +516,6 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
         {(numero || questao.numero_questao) && (
           <div style={{ backgroundColor: corPrimaria, color: '#FFF', fontWeight: 'bold', padding: '6px 12px', borderRadius: '4px', fontSize: '14px', letterSpacing: '0.5px' }}>
             Questão {numero || questao.numero_questao}
-          </div>
-        )}
-        {/* Badge de Destaque: Questão já resolvida */}
-        {isResolvida && (
-          <div
-            title={`Resolvida em ${formatarDataResposta(ultimaRespostaLocal.created_at)}`}
-            style={{
-              backgroundColor: foiAcertoUltima ? 'rgba(76, 175, 80, 0.2)' : 'rgba(255, 152, 0, 0.2)',
-              border: `1px solid ${foiAcertoUltima ? '#4CAF50' : '#FF9800'}`,
-              color: foiAcertoUltima ? '#81C784' : '#FFB74D',
-              fontWeight: '800',
-              padding: '5px 11px',
-              borderRadius: '20px',
-              fontSize: '12px',
-              letterSpacing: '0.5px',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '5px'
-            }}
-          >
-            <span>✓</span>
-            <span>RESOLVIDA</span>
           </div>
         )}
 
@@ -606,6 +583,29 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
             )}
           </button>
 
+          {/* Badge de Destaque: Questão já resolvida (ao lado da Lousa) */}
+          {isResolvida && (
+            <div
+              title={ultimaRespostaLocal?.created_at ? `Resolvida em ${formatarDataResposta(ultimaRespostaLocal.created_at)}` : 'Questão resolvida'}
+              style={{
+                backgroundColor: foiAcertoUltima ? 'rgba(76, 175, 80, 0.2)' : 'rgba(255, 152, 0, 0.2)',
+                border: `1px solid ${foiAcertoUltima ? '#4CAF50' : '#FF9800'}`,
+                color: foiAcertoUltima ? '#81C784' : '#FFB74D',
+                fontWeight: '800',
+                padding: '4px 10px',
+                borderRadius: '6px',
+                fontSize: '11.5px',
+                letterSpacing: '0.5px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px'
+              }}
+            >
+              <span>✓</span>
+              <span>RESOLVIDA</span>
+            </div>
+          )}
+
           <button
             onClick={() => setModoLousa(v => !v)}
             style={{
@@ -671,40 +671,6 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
           </span>
         )}
       </div>
-
-      {/* FAIXA DE DESTAQUE DA ÚLTIMA RESPOSTA (quando já resolvida) */}
-      {isResolvida && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '10px',
-            padding: '8px 16px',
-            backgroundColor: foiAcertoUltima ? 'rgba(76, 175, 80, 0.1)' : 'rgba(255, 152, 0, 0.1)',
-            borderBottom: `1px solid ${foiAcertoUltima ? 'rgba(76, 175, 80, 0.25)' : 'rgba(255, 152, 0, 0.25)'}`,
-            fontSize: '12.5px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-            <span style={{ color: foiAcertoUltima ? '#81C784' : '#FFB74D', fontWeight: '700' }}>
-              {foiAcertoUltima ? '✅ Acertou na última tentativa' : '❌ Errou na última tentativa'}
-            </span>
-            <span style={{ color: '#DDD' }}>
-              Última resposta:{' '}
-              <strong style={{ color: '#FFF', backgroundColor: 'rgba(255,255,255,0.08)', padding: '2px 8px', borderRadius: '4px' }}>
-                {formatarAltMarcada(ultimaRespostaLocal.alternativa_marcada)}
-              </strong>
-            </span>
-          </div>
-          {ultimaRespostaLocal.created_at && (
-            <span style={{ color: '#AAA', fontSize: '12px' }}>
-              🗓️ Respondida em <strong style={{ color: '#DDD' }}>{formatarDataResposta(ultimaRespostaLocal.created_at)}</strong>
-            </span>
-          )}
-        </div>
-      )}
 
       {/* Camada Lousa / Rascunho Digital envolvendo apenas o conteúdo (mantém alinhamento fixo ao fechar) */}
       <QuestaoLousaCanvas 
@@ -884,7 +850,7 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
 
       {/* AÇÕES DA QUESTÃO */}
       <div style={{ position: 'relative', zIndex: 35, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', padding: '16px 20px', borderTop: '1px solid #333' }}>
-        <div style={{ display: 'flex', gap: '12px' }}>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
           {!status ? (
             <button
               onClick={responder}
@@ -905,7 +871,7 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
               {loading ? 'Respondendo...' : 'Responder'}
             </button>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
               <span style={{ 
                 padding: '10px 24px', 
                 borderRadius: '8px', 
@@ -973,12 +939,37 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
               >
                 {mostrarComentario ? 'Ocultar Explicação' : 'Ver Explicação'}
               </button>
+
+              {/* Última resposta anterior do usuário (só aparece depois que ele responde, ao lado da Explicação) */}
+              {ultimaRespostaLocal && (
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    flexWrap: 'wrap',
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: ultimaRespostaLocal.correta ? 'rgba(76, 175, 80, 0.12)' : 'rgba(255, 152, 0, 0.12)',
+                    border: `1px solid ${ultimaRespostaLocal.correta ? 'rgba(76, 175, 80, 0.35)' : 'rgba(255, 152, 0, 0.35)'}`,
+                    fontSize: '12px',
+                    color: '#DDD'
+                  }}
+                >
+                  <span style={{ color: ultimaRespostaLocal.correta ? '#81C784' : '#FFB74D', fontWeight: '700' }}>
+                    🕒 Última resposta: {formatarAltMarcada(ultimaRespostaLocal.alternativa_marcada)} ({ultimaRespostaLocal.correta ? 'Acertou' : 'Errou'})
+                  </span>
+                  {ultimaRespostaLocal.created_at && (
+                    <span style={{ color: '#AAA' }}>
+                      • {formatarDataResposta(ultimaRespostaLocal.created_at)}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           )}
-        </div>
 
-        {/* Botões à direita na barra de ações: Comentários da Comunidade + Reportar Erro */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {/* Comentários da Comunidade (ao lado de Responder / Explicação) */}
           <button
             onClick={() => setMostrarComentariosAlunos(v => !v)}
             style={{
@@ -987,7 +978,7 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
               backgroundColor: mostrarComentariosAlunos ? 'rgba(33, 150, 243, 0.18)' : 'rgba(255, 255, 255, 0.05)',
               color: mostrarComentariosAlunos ? '#90CAF9' : '#DDD',
               border: `1px solid ${mostrarComentariosAlunos ? '#2196F3' : '#444'}`,
-              padding: '8px 14px',
+              padding: '9px 14px',
               borderRadius: '8px',
               cursor: 'pointer',
               fontSize: '12px',
@@ -1005,34 +996,35 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
               {qtdComentariosAlunos > 0 ? ` (${qtdComentariosAlunos})` : ''}
             </span>
           </button>
-
-          <button
-            onClick={() => {
-              setErroReporte('');
-              setModalReporteAberto(true);
-            }}
-            style={{
-              position: 'relative',
-              zIndex: 35,
-              backgroundColor: reporteEnviado ? 'rgba(76, 175, 80, 0.12)' : 'rgba(255, 152, 0, 0.08)',
-              color: reporteEnviado ? '#81C784' : '#FFB74D',
-              border: `1px solid ${reporteEnviado ? '#4CAF50' : 'rgba(255, 152, 0, 0.35)'}`,
-              padding: '8px 14px',
-              borderRadius: '8px',
-              cursor: 'pointer',
-              fontSize: '12px',
-              fontWeight: '600',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              transition: 'all 0.2s'
-            }}
-            title="Informar erro no enunciado, alternativas, gabarito ou explicação"
-          >
-            <span>{reporteEnviado ? '✓' : '🚩'}</span>
-            <span>{reporteEnviado ? 'Erro Reportado' : 'Reportar Erro'}</span>
-          </button>
         </div>
+
+        {/* Botão Reportar Erro à direita */}
+        <button
+          onClick={() => {
+            setErroReporte('');
+            setModalReporteAberto(true);
+          }}
+          style={{
+            position: 'relative',
+            zIndex: 35,
+            backgroundColor: reporteEnviado ? 'rgba(76, 175, 80, 0.12)' : 'rgba(255, 152, 0, 0.08)',
+            color: reporteEnviado ? '#81C784' : '#FFB74D',
+            border: `1px solid ${reporteEnviado ? '#4CAF50' : 'rgba(255, 152, 0, 0.35)'}`,
+            padding: '8px 14px',
+            borderRadius: '8px',
+            cursor: 'pointer',
+            fontSize: '12px',
+            fontWeight: '600',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            transition: 'all 0.2s'
+          }}
+          title="Informar erro no enunciado, alternativas, gabarito ou explicação"
+        >
+          <span>{reporteEnviado ? '✓' : '🚩'}</span>
+          <span>{reporteEnviado ? 'Erro Reportado' : 'Reportar Erro'}</span>
+        </button>
       </div>
 
       </QuestaoLousaCanvas>
