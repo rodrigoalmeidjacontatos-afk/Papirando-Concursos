@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../services/supabase';
 import QuestaoLousaCanvas from './QuestaoLousaCanvas';
+import QuestaoComentarios from './QuestaoComentarios';
 
 export default function QuestaoCard({ questao, numero, userEmail, userId, onRespondeu }) {
   const [eliminadas, setEliminadas] = useState([]);
@@ -20,6 +21,8 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
   const [enviandoReporte, setEnviandoReporte] = useState(false);
   const [reporteEnviado, setReporteEnviado] = useState(false);
   const [erroReporte, setErroReporte] = useState('');
+  const [mostrarComentariosAlunos, setMostrarComentariosAlunos] = useState(false);
+  const [qtdComentariosAlunos, setQtdComentariosAlunos] = useState(0);
 
   useEffect(() => {
     // Resetar estado quando mudar de questão (se renderizado no mesmo componente)
@@ -33,6 +36,8 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
     setComentarioReporte('');
     setReporteEnviado(false);
     setErroReporte('');
+    setMostrarComentariosAlunos(false);
+    setQtdComentariosAlunos(0);
 
     const checkSeFavorita = async () => {
       if (!userEmail) return;
@@ -851,33 +856,62 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
           )}
         </div>
 
-        {/* Botão Reportar Erro (sempre visível à direita na barra de ações) */}
-        <button
-          onClick={() => {
-            setErroReporte('');
-            setModalReporteAberto(true);
-          }}
-          style={{
-            position: 'relative',
-            zIndex: 35,
-            backgroundColor: reporteEnviado ? 'rgba(76, 175, 80, 0.12)' : 'rgba(255, 152, 0, 0.08)',
-            color: reporteEnviado ? '#81C784' : '#FFB74D',
-            border: `1px solid ${reporteEnviado ? '#4CAF50' : 'rgba(255, 152, 0, 0.35)'}`,
-            padding: '8px 14px',
-            borderRadius: '8px',
-            cursor: 'pointer',
-            fontSize: '12px',
-            fontWeight: '600',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            transition: 'all 0.2s'
-          }}
-          title="Informar erro no enunciado, alternativas, gabarito ou explicação"
-        >
-          <span>{reporteEnviado ? '✓' : '🚩'}</span>
-          <span>{reporteEnviado ? 'Erro Reportado' : 'Reportar Erro'}</span>
-        </button>
+        {/* Botões à direita na barra de ações: Comentários da Comunidade + Reportar Erro */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            onClick={() => setMostrarComentariosAlunos(v => !v)}
+            style={{
+              position: 'relative',
+              zIndex: 35,
+              backgroundColor: mostrarComentariosAlunos ? 'rgba(33, 150, 243, 0.18)' : 'rgba(255, 255, 255, 0.05)',
+              color: mostrarComentariosAlunos ? '#90CAF9' : '#DDD',
+              border: `1px solid ${mostrarComentariosAlunos ? '#2196F3' : '#444'}`,
+              padding: '8px 14px',
+              borderRadius: '8px',
+              cursor: 'pointer',
+              fontSize: '12px',
+              fontWeight: '600',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              transition: 'all 0.2s'
+            }}
+            title="Ver e publicar explicações ou comentários de outros alunos"
+          >
+            <span>💬</span>
+            <span>
+              {mostrarComentariosAlunos ? 'Ocultar Comentários' : 'Comentários'}
+              {qtdComentariosAlunos > 0 ? ` (${qtdComentariosAlunos})` : ''}
+            </span>
+          </button>
+
+          <button
+            onClick={() => {
+              setErroReporte('');
+              setModalReporteAberto(true);
+            }}
+            style={{
+              position: 'relative',
+              zIndex: 35,
+              backgroundColor: reporteEnviado ? 'rgba(76, 175, 80, 0.12)' : 'rgba(255, 152, 0, 0.08)',
+              color: reporteEnviado ? '#81C784' : '#FFB74D',
+              border: `1px solid ${reporteEnviado ? '#4CAF50' : 'rgba(255, 152, 0, 0.35)'}`,
+              padding: '8px 14px',
+              borderRadius: '8px',
+              cursor: 'pointer',
+              fontSize: '12px',
+              fontWeight: '600',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              transition: 'all 0.2s'
+            }}
+            title="Informar erro no enunciado, alternativas, gabarito ou explicação"
+          >
+            <span>{reporteEnviado ? '✓' : '🚩'}</span>
+            <span>{reporteEnviado ? 'Erro Reportado' : 'Reportar Erro'}</span>
+          </button>
+        </div>
       </div>
 
       </QuestaoLousaCanvas>
@@ -911,6 +945,13 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
           )}
         </div>
       )}
+
+      {/* COMENTÁRIOS E EXPLICAÇÕES DOS ALUNOS */}
+      <QuestaoComentarios
+        questaoId={questao.id}
+        aberto={mostrarComentariosAlunos}
+        onContagemAtualizada={setQtdComentariosAlunos}
+      />
 
       {/* MODAL REPORTAR ERRO NA QUESTÃO */}
       {modalReporteAberto && (

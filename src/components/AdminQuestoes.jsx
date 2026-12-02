@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '../services/supabase';
 import Papa from 'papaparse';
 import AdminReportesQuestoes from './AdminReportesQuestoes';
+import AdminComentariosQuestoes from './AdminComentariosQuestoes';
 
 // Busca IDs no banco por prefixo UUID de forma otimizada para grande volume
 async function buscarIdsPorPrefixoUUID(prefixo) {
@@ -70,6 +71,10 @@ export default function AdminQuestoes() {
   // Modal Erros Reportados
   const [modalReportesAberto, setModalReportesAberto] = useState(false);
   const [qtdReportesPendentes, setQtdReportesPendentes] = useState(0);
+
+  // Modal Moderação de Comentários
+  const [modalComentariosAberto, setModalComentariosAberto] = useState(false);
+  const [qtdComentarios, setQtdComentarios] = useState(0);
 
   const [opcoesDisciplina, setOpcoesDisciplina] = useState([]);
   const [opcoesAssunto, setOpcoesAssunto] = useState([]);
@@ -161,6 +166,12 @@ export default function AdminQuestoes() {
           .select('id', { count: 'exact', head: true })
           .eq('status', 'pendente');
         if (!error && typeof count === 'number') setQtdReportesPendentes(count);
+      } catch (e) {}
+      try {
+        const { count, error } = await supabase
+          .from('questoes_comentarios')
+          .select('id', { count: 'exact', head: true });
+        if (!error && typeof count === 'number') setQtdComentarios(count);
       } catch (e) {}
     })();
   }, [carregarOpcoesAutocomplete]);
@@ -699,6 +710,24 @@ export default function AdminQuestoes() {
           >
             🚩 Erros Reportados {qtdReportesPendentes > 0 ? `(${qtdReportesPendentes})` : ''}
           </button>
+          <button
+            onClick={() => setModalComentariosAberto(true)}
+            style={{
+              backgroundColor: '#1976D2',
+              color: '#FFF',
+              padding: '10px 16px',
+              border: '1px solid rgba(144, 202, 249, 0.35)',
+              borderRadius: '6px',
+              cursor: 'pointer',
+              fontWeight: 'bold',
+              fontSize: '13px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+          >
+            💬 Comentários {qtdComentarios > 0 ? `(${qtdComentarios})` : ''}
+          </button>
         <div style={{ display: 'flex', gap: '8px' }}>
             <button onClick={baixarModeloMultiplaEscolha} style={{ backgroundColor: '#555', color: '#FFF', padding: '10px 16px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px' }}>
               📥 Modelo Múltipla Escolha
@@ -772,6 +801,14 @@ export default function AdminQuestoes() {
         onFechar={() => setModalReportesAberto(false)}
         onEditarQuestao={editarQuestao}
         onAtualizarContagem={setQtdReportesPendentes}
+      />
+
+      {/* MODAL DE MODERAÇÃO DE COMENTÁRIOS */}
+      <AdminComentariosQuestoes
+        aberto={modalComentariosAberto}
+        onFechar={() => setModalComentariosAberto(false)}
+        onEditarQuestao={editarQuestao}
+        onAtualizarContagem={setQtdComentarios}
       />
 
       {/* MODAL DE MESCLAR DISCIPLINAS EM LOTE */}
