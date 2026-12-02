@@ -253,7 +253,7 @@ export default function QuestaoComentarios({ questaoId, aberto, onContagemAtuali
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
         <h4 style={{ margin: 0, color: '#90CAF9', fontSize: '15px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span>💬</span> Comentários e Explicações dos Alunos ({comentarios.length})
+          <span>💬</span> Comentários ({comentarios.length})
         </h4>
         <button
           type="button"
