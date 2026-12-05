@@ -457,7 +457,6 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
   };
 
   const isResolvida = Boolean(ultimaRespostaLocal) || Boolean(status);
-  const foiAcertoUltima = status ? status === 'acertou' : ultimaRespostaLocal?.correta;
 
   const formatarAltMarcada = (letra) => {
     if (!letra) return '—';
@@ -484,13 +483,13 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
         border: modoLousa
           ? '1px solid #FFD700'
           : isResolvida
-            ? `1.5px solid ${foiAcertoUltima ? 'rgba(76, 175, 80, 0.55)' : 'rgba(255, 152, 0, 0.55)'}`
+            ? '1.5px solid rgba(76, 175, 80, 0.55)'
             : '1px solid #333',
         color: '#FFF',
         boxShadow: modoLousa
           ? '0 4px 18px rgba(255, 215, 0, 0.15)'
           : isResolvida
-            ? `0 4px 16px ${foiAcertoUltima ? 'rgba(76, 175, 80, 0.12)' : 'rgba(255, 152, 0, 0.12)'}`
+            ? '0 4px 16px rgba(76, 175, 80, 0.12)'
             : '0 4px 12px rgba(0,0,0,0.2)',
         overflow: 'hidden',
         transition: 'border 0.2s, box-shadow 0.2s'
@@ -588,9 +587,9 @@ export default function QuestaoCard({ questao, numero, userEmail, userId, onResp
             <div
               title={ultimaRespostaLocal?.created_at ? `Resolvida em ${formatarDataResposta(ultimaRespostaLocal.created_at)}` : 'Questão resolvida'}
               style={{
-                backgroundColor: foiAcertoUltima ? 'rgba(76, 175, 80, 0.2)' : 'rgba(255, 152, 0, 0.2)',
-                border: `1px solid ${foiAcertoUltima ? '#4CAF50' : '#FF9800'}`,
-                color: foiAcertoUltima ? '#81C784' : '#FFB74D',
+                backgroundColor: 'rgba(76, 175, 80, 0.2)',
+                border: '1px solid #4CAF50',
+                color: '#81C784',
                 fontWeight: '800',
                 padding: '4px 10px',
                 borderRadius: '6px',
