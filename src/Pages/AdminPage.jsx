@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabase';
 import AdminQuestoes from '../components/AdminQuestoes';
@@ -83,6 +83,14 @@ function AdminPage() {
   const [novaAula, setNovaAula] = useState({ titulo: '', videoId: '', ordem: 1 });
   const [fetchingYoutube, setFetchingYoutube] = useState(false);
   const [nivelNovaAula, setNivelNovaAula] = useState('basico');
+  const [autoAddAula, setAutoAddAula] = useState(() => {
+    try { return localStorage.getItem('papirando_auto_add_aula') === 'true'; }
+    catch (e) { return false; }
+  });
+  const autoAddAulaRef = useRef(autoAddAula);
+  autoAddAulaRef.current = autoAddAula;
+  const lastYoutubeFetchedRef = useRef({ key: '', ts: 0 });
+  const adicionandoAulaRef = useRef(false);
   const [editandoAula, setEditandoAula] = useState(null);
   const [dragAulaId, setDragAulaId] = useState(null);
   const [dragOverAulaId, setDragOverAulaId] = useState(null);
@@ -1621,7 +1629,7 @@ function AdminPage() {
 
 
   // ========== AUTO-FETCH YOUTUBE: Busca título e duração pelo ID ==========
-  const buscarDadosYoutube = async (idParam = null) => {
+  const buscarDadosYoutube = async (idParam = null, autoAddModId = null) => {
     let videoId = (idParam !== null ? idParam : novaAula.videoId).trim();
     if (!videoId) return;
 
@@ -1636,6 +1644,13 @@ function AdminPage() {
       }
     }
 
+    const fetchKey = `${autoAddModId || ''}:${videoId}`;
+    const agora = Date.now();
+    if (idParam !== null && lastYoutubeFetchedRef.current.key === fetchKey && (agora - lastYoutubeFetchedRef.current.ts) < 3000) {
+      return;
+    }
+    lastYoutubeFetchedRef.current = { key: fetchKey, ts: agora };
+
     setFetchingYoutube(true);
 
     // 1. Busca Título via oEmbed (Independente, atualiza a tela na hora)
@@ -1644,16 +1659,14 @@ function AdminPage() {
       .then(data => {
         if (data && data.title) {
           setNovaAula(prev => ({ ...prev, titulo: data.title }));
-          return true;
+          return data.title;
         }
-        return false;
+        return null;
       })
-      .catch(() => false);
+      .catch(() => null);
 
     // 2. Busca Duração via IFrame Oculto (Melhorado)
     const promiseDuracao = new Promise((resolve) => {
-      const timeout = setTimeout(() => resolve(false), 7000); // 7s de limite
-
       const container = document.createElement('div');
       container.style.cssText = 'position:fixed;top:-9999px;left:-9999px;width:1px;height:1px;';
       document.body.appendChild(container);
@@ -1665,6 +1678,16 @@ function AdminPage() {
       iframe.allow = 'autoplay';
       container.appendChild(iframe);
 
+      const limpar = () => {
+        window.removeEventListener('message', onMessage);
+        if (container.parentNode) container.parentNode.removeChild(container);
+      };
+
+      const timeout = setTimeout(() => {
+        limpar();
+        resolve(null);
+      }, 7000); // 7s de limite
+
       const onMessage = (event) => {
         try {
           const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
@@ -1673,11 +1696,11 @@ function AdminPage() {
             const secs = Math.round(data.info.duration);
             const mm = Math.floor(secs / 60).toString().padStart(2, '0');
             const ss = (secs % 60).toString().padStart(2, '0');
+            const duracaoStr = `${mm}:${ss}`;
             clearTimeout(timeout);
-            window.removeEventListener('message', onMessage);
-            document.body.removeChild(container);
-            setNovaAula(prev => ({ ...prev, duracao: `${mm}:${ss}` }));
-            resolve(true);
+            limpar();
+            setNovaAula(prev => ({ ...prev, duracao: duracaoStr }));
+            resolve(duracaoStr);
           }
         } catch (_) {}
       };
@@ -1694,24 +1717,35 @@ function AdminPage() {
       };
     });
 
-    // Aguarda ambas terminarem apenas para tirar o "⏳ Buscando..."
-    const [temTitulo, temDuracao] = await Promise.all([promiseTitulo, promiseDuracao]);
+    // Aguarda ambas terminarem para liberar o indicador e, se Auto-Add estiver ativo, salvar automaticamente
+    const [tituloObtido, duracaoObtida] = await Promise.all([promiseTitulo, promiseDuracao]);
     setFetchingYoutube(false);
 
-    if (!temTitulo && !temDuracao) {
+    if (!tituloObtido && !duracaoObtida) {
       if (idParam === null) alert('Não foi possível buscar automaticamente. Preencha manualmente.');
-    } else if (temTitulo && !temDuracao) {
-      // Removido o alert irritante para quando só a duração falha, 
-      // pois o usuário já está vendo o resultado na tela.
+      return;
+    }
+
+    if (tituloObtido && !duracaoObtida) {
       console.warn("Duração não detectada pelo IFrame.");
+    }
+
+    if (autoAddAulaRef.current && autoAddModId && tituloObtido) {
+      await addAula(autoAddModId, {
+        titulo: tituloObtido,
+        videoId,
+        duracao: duracaoObtida || ''
+      });
     }
   };
 
   // ========== CRUD AULAS (SUPABASE) ==========
-  const addAula = async (modId) => {
-    if (!novaAula.titulo || !novaAula.videoId || !modId) return alert('Preencha título e ID do YouTube');
-    
-    let extractedVideoId = novaAula.videoId;
+  const addAula = async (modId, dadosOverride = null) => {
+    if (adicionandoAulaRef.current) return;
+    const dados = dadosOverride || novaAula;
+    if (!dados.titulo || !dados.videoId || !modId) return alert('Preencha título e ID do YouTube');
+
+    let extractedVideoId = dados.videoId;
     // Extrai o ID se o usuário colou o link completo do Youtube
     if (extractedVideoId.includes('youtube.com') || extractedVideoId.includes('youtu.be')) {
       const match = extractedVideoId.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([^"&?\/\s]{11})/);
@@ -1722,51 +1756,56 @@ function AdminPage() {
       }
     }
 
-    const id = `aula_${Date.now()}`;
-    const nivelFinal = nivelNovaAula;
-    const aulasExistentes = getAulasPorModulo(modId);
-    const maxOrdem = aulasExistentes.reduce((max, a) => Math.max(max, Number(a.ordem) || 0), 0);
-    const ordemFinal = maxOrdem + 1;
-    const dbNova = {
-      id,
-      titulo: novaAula.titulo,
-      duracao: novaAula.duracao || null,
-      video_id: extractedVideoId,
-      modulo_id: modId,
-      nivel: nivelFinal,
-      ordem: ordemFinal
-    };
-    const { data, error } = await supabase.from('aulas').insert([dbNova]).select();
-    if (!error) {
-      const nova = { id, titulo: novaAula.titulo, duracao: novaAula.duracao || null, videoId: extractedVideoId, pdf_url: novaAula.pdf_url || null, moduloId: modId, nivel: nivelFinal, ordem: ordemFinal };
-      setAulas(prev => [...prev, nova].sort((a, b) => (a.ordem || 1) - (b.ordem || 1)));
-      setNovaAula({ titulo: '', videoId: '', ordem: 1 });
-      setUltimaAulaAdicionadaId(id);
+    adicionandoAulaRef.current = true;
+    try {
+      const id = `aula_${Date.now()}`;
+      const nivelFinal = nivelNovaAula;
+      const aulasExistentes = getAulasPorModulo(modId);
+      const maxOrdem = aulasExistentes.reduce((max, a) => Math.max(max, Number(a.ordem) || 0), 0);
+      const ordemFinal = maxOrdem + 1;
+      const dbNova = {
+        id,
+        titulo: dados.titulo,
+        duracao: dados.duracao || null,
+        video_id: extractedVideoId,
+        modulo_id: modId,
+        nivel: nivelFinal,
+        ordem: ordemFinal
+      };
+      const { data, error } = await supabase.from('aulas').insert([dbNova]).select();
+      if (!error) {
+        const nova = { id, titulo: dados.titulo, duracao: dados.duracao || null, videoId: extractedVideoId, pdf_url: dados.pdf_url || null, moduloId: modId, nivel: nivelFinal, ordem: ordemFinal };
+        setAulas(prev => [...prev, nova].sort((a, b) => (a.ordem || 1) - (b.ordem || 1)));
+        setNovaAula({ titulo: '', videoId: '', ordem: 1 });
+        setUltimaAulaAdicionadaId(id);
 
-      // === AUTO-DETECTAR PREPARATÓRIO E MARCAR COMO ATUALIZADO ===
-      try {
-        const modulo = modulos.find(m => m.id === modId);
-        const discId = modulo?.disciplinaId || modulo?.disciplina_id;
-        const disciplina = disciplinas.find(d => d.id === discId);
-        const prepId = disciplina?.preparatorioId || disciplina?.preparatorio_id;
-        if (prepId) {
-          await supabase.from('preparatorios').update({
-            atualizado: true,
-            data_atualizacao: new Date().toISOString()
-          }).eq('id', prepId);
-          // Atualiza o estado local também
-          setPreparatorios(prev => prev.map(p =>
-            p.id === prepId
-              ? { ...p, atualizado: true, data_atualizacao: new Date().toISOString() }
-              : p
-          ));
+        // === AUTO-DETECTAR PREPARATÓRIO E MARCAR COMO ATUALIZADO ===
+        try {
+          const modulo = modulos.find(m => m.id === modId);
+          const discId = modulo?.disciplinaId || modulo?.disciplina_id;
+          const disciplina = disciplinas.find(d => d.id === discId);
+          const prepId = disciplina?.preparatorioId || disciplina?.preparatorio_id;
+          if (prepId) {
+            await supabase.from('preparatorios').update({
+              atualizado: true,
+              data_atualizacao: new Date().toISOString()
+            }).eq('id', prepId);
+            // Atualiza o estado local também
+            setPreparatorios(prev => prev.map(p =>
+              p.id === prepId
+                ? { ...p, atualizado: true, data_atualizacao: new Date().toISOString() }
+                : p
+            ));
+          }
+        } catch (e) {
+          console.warn('Não foi possível marcar preparatório como atualizado:', e);
         }
-      } catch (e) {
-        console.warn('Não foi possível marcar preparatório como atualizado:', e);
+        // ============================================================
+      } else {
+        alert('Erro ao adicionar aula: ' + (error.message || JSON.stringify(error)));
       }
-      // ============================================================
-    } else {
-      alert('Erro ao adicionar aula: ' + (error.message || JSON.stringify(error)));
+    } finally {
+      adicionandoAulaRef.current = false;
     }
   };
 
@@ -3429,7 +3468,7 @@ function AdminPage() {
                                                       const isId = val.trim().length === 11 && !val.includes(' ');
                                                       const isUrl = val.includes('youtube.com') || val.includes('youtu.be');
                                                       if (isId || isUrl) {
-                                                        buscarDadosYoutube(val);
+                                                        buscarDadosYoutube(val, mod.id);
                                                       }
                                                     }} 
                                                   />
@@ -3454,6 +3493,32 @@ function AdminPage() {
                                                   </select>
                                                 </div>
                                                  <button style={{...styles.smallButton, backgroundColor: '#4CAF50'}} onClick={() => addAula(mod.id)}>+ Add Aula</button>
+                                                 <button
+                                                   type="button"
+                                                   onClick={() => {
+                                                     setAutoAddAula(prev => {
+                                                       const next = !prev;
+                                                       try { localStorage.setItem('papirando_auto_add_aula', String(next)); } catch (e) {}
+                                                       return next;
+                                                     });
+                                                   }}
+                                                   title={autoAddAula
+                                                     ? 'Auto-Adicionar ATIVADO: ao colar o ID/link do YouTube, a aula será salva automaticamente após buscar título e duração. Clique para desativar.'
+                                                     : 'Auto-Adicionar DESATIVADO: busca título e duração e aguarda você clicar em "+ Add Aula". Clique para ativar.'}
+                                                   style={{
+                                                     ...styles.smallButton,
+                                                     backgroundColor: autoAddAula ? 'rgba(255, 193, 7, 0.22)' : 'rgba(255, 255, 255, 0.06)',
+                                                     color: autoAddAula ? '#FFD54F' : '#AAA',
+                                                     border: `1px solid ${autoAddAula ? '#FFC107' : '#444'}`,
+                                                     display: 'inline-flex',
+                                                     alignItems: 'center',
+                                                     gap: '5px',
+                                                     fontWeight: 'bold'
+                                                   }}
+                                                 >
+                                                   <span>{autoAddAula ? '⚡' : '⏸️'}</span>
+                                                   <span>{autoAddAula ? 'Auto: ON' : 'Auto: OFF'}</span>
+                                                 </button>
                                                </div>
                                               </div>{/* fim sticky */}
                                               
