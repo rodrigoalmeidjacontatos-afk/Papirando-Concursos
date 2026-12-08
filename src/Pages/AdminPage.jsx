@@ -93,6 +93,25 @@ function AdminPage() {
   const [draggedDisciplina, setDraggedDisciplina] = useState(null);
   const [draggedModulo, setDraggedModulo] = useState(null);
   const [editandoCategoria, setEditandoCategoria] = useState(null);
+  const [draggedCategoriaId, setDraggedCategoriaId] = useState(null);
+  const [dragOverCategoriaId, setDragOverCategoriaId] = useState(null);
+  const [ultimaAulaAdicionadaId, setUltimaAulaAdicionadaId] = useState(null);
+
+  // Rola automaticamente a lista de aulas do módulo até o último vídeo adicionado
+  useEffect(() => {
+    if (!ultimaAulaAdicionadaId) return;
+    const t = setTimeout(() => {
+      const el = document.getElementById(`admin-aula-row-${ultimaAulaAdicionadaId}`);
+      if (el && el.parentElement) {
+        el.parentElement.scrollTo({
+          top: el.offsetTop,
+          behavior: 'smooth'
+        });
+      }
+    }, 80);
+    return () => clearTimeout(t);
+  }, [ultimaAulaAdicionadaId, aulas]);
+
   const [editandoDisciplina, setEditandoDisciplina] = useState(null);
   const [editandoModulo, setEditandoModulo] = useState(null);
   const [modalMoverModulo, setModalMoverModulo] = useState(null); // { origemDiscId, origemPrepId, modulosSelecionados: [], destinoPrepId, destinoDiscId, movendo: false }
@@ -692,15 +711,36 @@ function AdminPage() {
           supabase.from('documentos').select('*').order('created_at', { ascending: false }).then(r => r.data || [])
         ]);
 
-        setCategorias(cat || []);
-        setCarreiras(carr || []);
-        setPreparatorios(prep || []);
-        setDisciplinas((disc || []).map(d => ({ ...d, preparatorioId: d.preparatorioId || d.preparatorio_id })));
-        setModulos((mods || []).map(m => ({ ...m, disciplinaId: m.disciplinaId || m.disciplina_id })));
-        setAulas((aulasData || []).map(a => ({ ...a, moduloId: a.moduloId || a.modulo_id, videoId: a.videoId || a.video_id })));
-        setDocumentos(docsData || []);
+        let categoriasReais = (cat || []).filter(c => !String(c.id).startsWith('sys_config_'));
 
         if (cat) {
+          const sysConfigOrdem = cat.find(c => c.id === 'sys_config_ordem_categorias');
+          if (sysConfigOrdem && sysConfigOrdem.nome) {
+            try {
+              const ordemIds = JSON.parse(sysConfigOrdem.nome);
+              if (Array.isArray(ordemIds)) {
+                categoriasReais = [...categoriasReais].sort((a, b) => {
+                  if (a.id === 'policiais') return -1;
+                  if (b.id === 'policiais') return 1;
+                  const idxA = ordemIds.indexOf(a.id);
+                  const idxB = ordemIds.indexOf(b.id);
+                  if (idxA === -1 && idxB === -1) return 0;
+                  if (idxA === -1) return 1;
+                  if (idxB === -1) return -1;
+                  return idxA - idxB;
+                });
+              }
+            } catch (e) {}
+          } else {
+            categoriasReais = [...categoriasReais].sort((a, b) => {
+              if (a.id === 'policiais') return -1;
+              if (b.id === 'policiais') return 1;
+              if (a.id === 'preparatorios') return 1;
+              if (b.id === 'preparatorios') return -1;
+              return 0;
+            });
+          }
+
           const sysConfig = cat.find(c => c.id === 'sys_config_abas');
           if (sysConfig && sysConfig.nome) {
             try {
@@ -728,6 +768,14 @@ function AdminPage() {
             } catch(e) {}
           }
         }
+
+        setCategorias(categoriasReais);
+        setCarreiras(carr || []);
+        setPreparatorios(prep || []);
+        setDisciplinas((disc || []).map(d => ({ ...d, preparatorioId: d.preparatorioId || d.preparatorio_id })));
+        setModulos((mods || []).map(m => ({ ...m, disciplinaId: m.disciplinaId || m.disciplina_id })));
+        setAulas((aulasData || []).map(a => ({ ...a, moduloId: a.moduloId || a.modulo_id, videoId: a.videoId || a.video_id })));
+        setDocumentos(docsData || []);
 
         if (vData) {
           const obj = {};
@@ -913,11 +961,7 @@ function AdminPage() {
     const { error } = await supabase.from('categorias').upsert([nova]);
     if (!error) {
       const updated = [...categorias, nova];
-      setCategorias(updated);
-      try {
-        localStorage.setItem('papirando_cats_cache', JSON.stringify(updated));
-        sessionStorage.setItem('papirando_cats', JSON.stringify(updated));
-      } catch (e) {}
+      await persistirOrdemCategorias(updated);
       setNovaCategoria({ nome: '', icone: '', tipo_acesso: 'livre' });
     } else {
       alert('Erro ao adicionar categoria: ' + error.message);
@@ -929,11 +973,7 @@ function AdminPage() {
     const { error } = await supabase.from('categorias').delete().eq('id', id);
     if (!error) {
       const updated = categorias.filter(c => c.id !== id);
-      setCategorias(updated);
-      try {
-        localStorage.setItem('papirando_cats_cache', JSON.stringify(updated));
-        sessionStorage.setItem('papirando_cats', JSON.stringify(updated));
-      } catch (e) {}
+      await persistirOrdemCategorias(updated);
     } else {
       alert('Erro ao remover categoria: ' + error.message);
     }
@@ -957,6 +997,86 @@ function AdminPage() {
 
   const cancelEditCategoria = () => {
     setEditandoCategoria(null);
+  };
+
+  // Mantém 'policiais' sempre fixa em primeiro e salva a ordem das demais no Supabase
+  const persistirOrdemCategorias = async (novaLista) => {
+    const fixa = novaLista.find(c => c.id === 'policiais');
+    const restantes = novaLista.filter(c => c.id !== 'policiais' && !String(c.id).startsWith('sys_config_'));
+    const listaOrdenada = fixa ? [fixa, ...restantes] : restantes;
+    setCategorias(listaOrdenada);
+
+    const ordemIds = listaOrdenada.map(c => c.id);
+    const sysOrdemRow = {
+      id: 'sys_config_ordem_categorias',
+      nome: JSON.stringify(ordemIds),
+      icone: '',
+      tipo_acesso: 'admin'
+    };
+
+    try {
+      const cacheAtual = JSON.parse(localStorage.getItem('papirando_cats_cache') || '[]');
+      const semOrdemAntiga = Array.isArray(cacheAtual)
+        ? cacheAtual.filter(c => c.id !== 'sys_config_ordem_categorias' && String(c.id).startsWith('sys_config_'))
+        : [];
+      const novoCache = [...listaOrdenada, ...semOrdemAntiga, sysOrdemRow];
+      localStorage.setItem('papirando_cats_cache', JSON.stringify(novoCache));
+      sessionStorage.setItem('papirando_cats', JSON.stringify(novoCache));
+    } catch (e) {}
+
+    const { error } = await supabase.from('categorias').upsert([sysOrdemRow]);
+    if (error) {
+      console.error('Erro ao salvar ordem das categorias:', error);
+      alert('Erro ao salvar ordem das categorias: ' + error.message);
+    }
+  };
+
+  const moverCategoria = async (catId, direcao) => {
+    if (catId === 'policiais') return;
+    const index = categorias.findIndex(c => c.id === catId);
+    if (index === -1) return;
+    const minIndex = categorias.some(c => c.id === 'policiais') ? 1 : 0;
+    const novoIndex = direcao === 'cima' ? index - 1 : index + 1;
+    if (novoIndex < minIndex || novoIndex >= categorias.length) return;
+
+    const novas = [...categorias];
+    const [item] = novas.splice(index, 1);
+    novas.splice(novoIndex, 0, item);
+    await persistirOrdemCategorias(novas);
+  };
+
+  const handleDragStartCategoria = (e, catId) => {
+    if (catId === 'policiais') {
+      e.preventDefault();
+      return;
+    }
+    setDraggedCategoriaId(catId);
+    e.dataTransfer.effectAllowed = 'move';
+  };
+
+  const handleDragOverCategoria = (e, catId) => {
+    e.preventDefault();
+    if (!draggedCategoriaId || catId === 'policiais' || draggedCategoriaId === catId) return;
+    setDragOverCategoriaId(catId);
+  };
+
+  const handleDropCategoria = async (e, targetCatId) => {
+    e.preventDefault();
+    if (!draggedCategoriaId || targetCatId === 'policiais' || draggedCategoriaId === targetCatId) {
+      setDraggedCategoriaId(null);
+      setDragOverCategoriaId(null);
+      return;
+    }
+    const fromIdx = categorias.findIndex(c => c.id === draggedCategoriaId);
+    const toIdx = categorias.findIndex(c => c.id === targetCatId);
+    setDraggedCategoriaId(null);
+    setDragOverCategoriaId(null);
+    if (fromIdx === -1 || toIdx === -1) return;
+
+    const novas = [...categorias];
+    const [item] = novas.splice(fromIdx, 1);
+    novas.splice(toIdx, 0, item);
+    await persistirOrdemCategorias(novas);
   };
 
 
@@ -1604,7 +1724,9 @@ function AdminPage() {
 
     const id = `aula_${Date.now()}`;
     const nivelFinal = nivelNovaAula;
-    const ordemFinal = parseInt(novaAula.ordem) || 1;
+    const aulasExistentes = getAulasPorModulo(modId);
+    const maxOrdem = aulasExistentes.reduce((max, a) => Math.max(max, Number(a.ordem) || 0), 0);
+    const ordemFinal = maxOrdem + 1;
     const dbNova = {
       id,
       titulo: novaAula.titulo,
@@ -1619,6 +1741,7 @@ function AdminPage() {
       const nova = { id, titulo: novaAula.titulo, duracao: novaAula.duracao || null, videoId: extractedVideoId, pdf_url: novaAula.pdf_url || null, moduloId: modId, nivel: nivelFinal, ordem: ordemFinal };
       setAulas(prev => [...prev, nova].sort((a, b) => (a.ordem || 1) - (b.ordem || 1)));
       setNovaAula({ titulo: '', videoId: '', ordem: 1 });
+      setUltimaAulaAdicionadaId(id);
 
       // === AUTO-DETECTAR PREPARATÓRIO E MARCAR COMO ATUALIZADO ===
       try {
@@ -2176,7 +2299,14 @@ function AdminPage() {
         <div style={styles.content}>
           {activeMenu === 'categorias' && (
             <div>
-              <h2 style={{color: '#fff', marginBottom: 20}}>Gerenciar Categorias</h2>
+              <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: '8px'}}>
+                <div>
+                  <h2 style={{color: '#fff', margin: 0}}>Gerenciar Categorias</h2>
+                  <p style={{color: '#888', fontSize: '12px', margin: '4px 0 0'}}>
+                    Arraste (⠿) ou use as setas (⬆️ ⬇️) para reordenar a exibição na Home. <strong>Carreiras Policiais</strong> permanece fixa no topo como introdução do site.
+                  </p>
+                </div>
+              </div>
               <div style={styles.formCard}>
                 <h3 style={{color: '#F5F5F5', marginBottom: '12px'}}>Nova Categoria</h3>
                 <div style={styles.addForm}>
@@ -2197,8 +2327,33 @@ function AdminPage() {
                 </div>
               </div>
               <div style={{display: 'flex', flexDirection: 'column', gap: '8px'}}>
-                {categorias.filter(c => c.id !== 'sys_config_abas' && c.id !== 'sys_config_metricas').map(cat => (
-                  <div key={cat.id} style={styles.item}>
+                {(() => {
+                  const listaVisivel = categorias.filter(c => !String(c.id).startsWith('sys_config_'));
+                  const temPoliciais = listaVisivel.some(c => c.id === 'policiais');
+                  const minMovableIndex = temPoliciais ? 1 : 0;
+
+                  return listaVisivel.map((cat, idx) => {
+                    const ehFixa = cat.id === 'policiais';
+                    const isDragged = draggedCategoriaId === cat.id;
+                    const isDragOver = dragOverCategoriaId === cat.id && draggedCategoriaId !== cat.id;
+
+                    return (
+                  <div
+                    key={cat.id}
+                    draggable={!ehFixa && editandoCategoria?.id !== cat.id}
+                    onDragStart={e => handleDragStartCategoria(e, cat.id)}
+                    onDragOver={e => handleDragOverCategoria(e, cat.id)}
+                    onDragLeave={() => { if (dragOverCategoriaId === cat.id) setDragOverCategoriaId(null); }}
+                    onDrop={e => handleDropCategoria(e, cat.id)}
+                    onDragEnd={() => { setDraggedCategoriaId(null); setDragOverCategoriaId(null); }}
+                    style={{
+                      ...styles.item,
+                      opacity: isDragged ? 0.45 : 1,
+                      border: isDragOver ? '2px dashed #2196F3' : ehFixa ? '1px solid rgba(229, 9, 20, 0.35)' : styles.item.border,
+                      backgroundColor: isDragOver ? 'rgba(33, 150, 243, 0.08)' : styles.item.backgroundColor,
+                      transition: 'border 0.15s, opacity 0.15s, background-color 0.15s'
+                    }}
+                  >
                     {editandoCategoria?.id === cat.id ? (
                       <div style={{display: 'flex', gap: '8px', flex: 1, alignItems: 'center', flexWrap: 'wrap'}}>
                         <input style={styles.inputSmall} value={editandoCategoria.icone} onChange={e => setEditandoCategoria({...editandoCategoria, icone: e.target.value})} placeholder="Ícone" />
@@ -2221,8 +2376,59 @@ function AdminPage() {
                       </div>
                     ) : (
                       <>
-                        <span style={{color: '#F5F5F5', fontWeight: 'bold'}}>{cat.icone} {cat.nome}</span>
-                        <div style={{display: 'flex', alignItems: 'center', gap: '10px'}}>
+                        <div style={{display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap'}}>
+                          {ehFixa ? (
+                            <span
+                              title="Categoria fixa no topo como introdução do site"
+                              style={{
+                                fontSize: '11px', fontWeight: 'bold', padding: '2px 8px',
+                                borderRadius: '6px', backgroundColor: 'rgba(229, 9, 20, 0.15)',
+                                border: '1px solid rgba(229, 9, 20, 0.4)', color: '#FF8A80'
+                              }}
+                            >
+                              📌 Fixa (Introdução)
+                            </span>
+                          ) : (
+                            <span
+                              style={{cursor: 'grab', color: '#888', fontSize: '16px', padding: '0 4px', userSelect: 'none'}}
+                              title="Arrastar para reordenar categoria"
+                            >
+                              ⠿
+                            </span>
+                          )}
+                          <span style={{color: '#F5F5F5', fontWeight: 'bold'}}>{cat.icone} {cat.nome}</span>
+                        </div>
+                        <div style={{display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap'}}>
+                          {!ehFixa && (
+                            <div style={{display: 'flex', gap: '4px'}}>
+                              <button
+                                type="button"
+                                disabled={idx <= minMovableIndex}
+                                onClick={() => moverCategoria(cat.id, 'cima')}
+                                title="Mover para cima"
+                                style={{
+                                  backgroundColor: '#25252D', color: idx <= minMovableIndex ? '#555' : '#FFF',
+                                  border: '1px solid #444', borderRadius: '6px', padding: '4px 8px',
+                                  cursor: idx <= minMovableIndex ? 'not-allowed' : 'pointer', fontSize: '12px'
+                                }}
+                              >
+                                ⬆️
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx >= listaVisivel.length - 1}
+                                onClick={() => moverCategoria(cat.id, 'baixo')}
+                                title="Mover para baixo"
+                                style={{
+                                  backgroundColor: '#25252D', color: idx >= listaVisivel.length - 1 ? '#555' : '#FFF',
+                                  border: '1px solid #444', borderRadius: '6px', padding: '4px 8px',
+                                  cursor: idx >= listaVisivel.length - 1 ? 'not-allowed' : 'pointer', fontSize: '12px'
+                                }}
+                              >
+                                ⬇️
+                              </button>
+                            </div>
+                          )}
                           <span style={{
                             fontSize: '11px',
                             fontWeight: '700',
@@ -2252,7 +2458,9 @@ function AdminPage() {
                       </>
                     )}
                   </div>
-                ))}
+                    );
+                  });
+                })()}
               </div>
             </div>
           )}
@@ -3250,10 +3458,13 @@ function AdminPage() {
                                               </div>{/* fim sticky */}
                                               
                                               {/* Lista de aulas com rolagem própria */}
-                                              <div style={{marginTop: '4px', maxHeight: '420px', overflowY: 'auto', paddingRight: '4px'}}>
-                                                {[...aulasDoMod].sort((a,b) => (a.ordem||999) - (b.ordem||999)).map((aula, aulaIdx) => (
+                                              <div style={{position: 'relative', marginTop: '4px', maxHeight: '420px', overflowY: 'auto', paddingRight: '4px'}}>
+                                                {[...aulasDoMod].sort((a,b) => (a.ordem||999) - (b.ordem||999)).map((aula, aulaIdx) => {
+                                                  const ehRecemAdicionada = ultimaAulaAdicionadaId === aula.id;
+                                                  return (
                                                   <div
                                                     key={aula.id}
+                                                    id={`admin-aula-row-${aula.id}`}
                                                     draggable={!editandoAula}
                                                     onDragStart={e => handleDragStart(e, aula.id)}
                                                     onDragOver={e => handleDragOver(e, aula.id)}
@@ -3264,11 +3475,16 @@ function AdminPage() {
                                                       opacity: dragAulaId === aula.id ? 0.35 : 1,
                                                       border: dragOverAulaId === aula.id && dragAulaId !== aula.id
                                                         ? '2px dashed #2196F3'
-                                                        : '1px solid transparent',
+                                                        : ehRecemAdicionada
+                                                          ? '1px solid #4CAF50'
+                                                          : '1px solid transparent',
                                                       borderRadius: '6px',
-                                                      transition: 'border 0.15s, opacity 0.15s',
+                                                      transition: 'border 0.15s, opacity 0.15s, background-color 0.25s',
                                                       backgroundColor: dragOverAulaId === aula.id && dragAulaId !== aula.id
-                                                        ? 'rgba(33,150,243,0.06)' : 'transparent'
+                                                        ? 'rgba(33,150,243,0.06)'
+                                                        : ehRecemAdicionada
+                                                          ? 'rgba(76, 175, 80, 0.12)'
+                                                          : 'transparent'
                                                     }}
                                                   >
                                                     {editandoAula?.id === aula.id ? (
@@ -3305,6 +3521,15 @@ function AdminPage() {
                                                           <span style={{cursor: 'grab', color: '#555', fontSize: '16px', padding: '0 4px', userSelect: 'none'}} title="Arrastar para reordenar">⠿</span>
                                                           <span style={{color: '#555', fontSize: '11px', minWidth: '18px'}}>#{aulaIdx+1}</span>
                                                           <span style={{color: '#EEE', fontSize: '14px'}}>{aula.titulo}</span>
+                                                          {ehRecemAdicionada && (
+                                                            <span style={{
+                                                              fontSize: '10px', padding: '2px 7px', borderRadius: '999px', fontWeight: 'bold',
+                                                              backgroundColor: 'rgba(76, 175, 80, 0.25)', color: '#81C784',
+                                                              border: '1px solid #4CAF50'
+                                                            }}>
+                                                              🆕 Adicionada
+                                                            </span>
+                                                          )}
                                                           <span style={{fontSize: '11px', color: '#AAA'}}>🕒 {aula.duracao || '--:--'}</span>
                                                           <span style={{
                                                             fontSize: '10px', padding: '2px 7px', borderRadius: '999px', fontWeight: 'bold',
@@ -3323,7 +3548,8 @@ function AdminPage() {
                                                       </>
                                                     )}
                                                   </div>
-                                                ))}
+                                                  );
+                                                })}
                                               </div>
                                             </div>
                                           )}

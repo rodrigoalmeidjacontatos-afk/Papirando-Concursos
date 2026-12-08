@@ -6,6 +6,33 @@ import LoadingScreen from '../components/LoadingScreen';
 import './Home.css';
 import { useAuth } from '../contexts/AuthContext';
 
+// Ordena as categorias mantendo 'policiais' fixa na primeira posição e respeitando a ordem salva no Admin
+function ordenarCategoriasComOrdem(lista, catData) {
+  let ordemIds = null;
+  try {
+    const sysOrdem = (catData || []).find(c => c.id === 'sys_config_ordem_categorias');
+    if (sysOrdem?.nome) {
+      const parsed = JSON.parse(sysOrdem.nome);
+      if (Array.isArray(parsed)) ordemIds = parsed;
+    }
+  } catch (e) {}
+
+  return [...lista].sort((a, b) => {
+    if (a.id === 'policiais') return -1;
+    if (b.id === 'policiais') return 1;
+    if (ordemIds) {
+      const idxA = ordemIds.indexOf(a.id);
+      const idxB = ordemIds.indexOf(b.id);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+    }
+    if (a.id === 'preparatorios') return 1;
+    if (b.id === 'preparatorios') return -1;
+    return 0;
+  });
+}
+
 function Home() {
   const navigate = useNavigate();
 
@@ -20,24 +47,20 @@ function Home() {
         const catData = JSON.parse(cacheCat);
         const carData = JSON.parse(cacheCar);
         if (Array.isArray(catData) && catData.length > 0 && Array.isArray(carData)) {
-          const categoriasComCursos = catData.filter(c => !c.id.startsWith('sys_config_')).map(cat => ({
-            id: cat.id,
-            nome: cat.nome,
-            tipo_acesso: cat.tipo_acesso || 'livre',
-            cursos: carData.filter(car => car.categoriaId === cat.id || car.categoria_id === cat.id).sort((a, b) => (a.ordem ?? 9999) - (b.ordem ?? 9999)).map(car => ({
-              id: car.id,
-              nome: car.nome,
-              capa: car.capa || 'https://via.placeholder.com/300x450?text=' + encodeURIComponent(car.nome),
-              cor: '#1565c0'
-            }))
-          }));
-          categoriasComCursos.sort((a, b) => {
-            if (a.id === 'policiais') return -1;
-            if (b.id === 'policiais') return 1;
-            if (a.id === 'preparatorios') return 1;
-            if (b.id === 'preparatorios') return -1;
-            return 0;
-          });
+          const categoriasComCursos = ordenarCategoriasComOrdem(
+            catData.filter(c => !c.id.startsWith('sys_config_')).map(cat => ({
+              id: cat.id,
+              nome: cat.nome,
+              tipo_acesso: cat.tipo_acesso || 'livre',
+              cursos: carData.filter(car => car.categoriaId === cat.id || car.categoria_id === cat.id).sort((a, b) => (a.ordem ?? 9999) - (b.ordem ?? 9999)).map(car => ({
+                id: car.id,
+                nome: car.nome,
+                capa: car.capa || 'https://via.placeholder.com/300x450?text=' + encodeURIComponent(car.nome),
+                cor: '#1565c0'
+              }))
+            })),
+            catData
+          );
           if (categoriasComCursos.length > 0) return categoriasComCursos;
         }
       }
@@ -206,25 +229,20 @@ function Home() {
           } catch(e){}
         }
 
-        const categoriasComCursos = catData.filter(c => !c.id.startsWith('sys_config_')).map(cat => ({
-          id: cat.id,
-          nome: cat.nome,
-          tipo_acesso: cat.tipo_acesso || 'livre',
-          cursos: carData.filter(car => car.categoriaId === cat.id || car.categoria_id === cat.id).sort((a, b) => (a.ordem ?? 9999) - (b.ordem ?? 9999)).map(car => ({
-            id: car.id,
-            nome: car.nome,
-            capa: car.capa || 'https://via.placeholder.com/300x450?text=' + encodeURIComponent(car.nome),
-            cor: '#1565c0'
-          }))
-        }));
-
-        categoriasComCursos.sort((a, b) => {
-          if (a.id === 'policiais') return -1;
-          if (b.id === 'policiais') return 1;
-          if (a.id === 'preparatorios') return 1;
-          if (b.id === 'preparatorios') return -1;
-          return 0;
-        });
+        const categoriasComCursos = ordenarCategoriasComOrdem(
+          catData.filter(c => !c.id.startsWith('sys_config_')).map(cat => ({
+            id: cat.id,
+            nome: cat.nome,
+            tipo_acesso: cat.tipo_acesso || 'livre',
+            cursos: carData.filter(car => car.categoriaId === cat.id || car.categoria_id === cat.id).sort((a, b) => (a.ordem ?? 9999) - (b.ordem ?? 9999)).map(car => ({
+              id: car.id,
+              nome: car.nome,
+              capa: car.capa || 'https://via.placeholder.com/300x450?text=' + encodeURIComponent(car.nome),
+              cor: '#1565c0'
+            }))
+          })),
+          catData
+        );
 
         if (categoriasComCursos.length > 0) {
           setCategorias(categoriasComCursos);
