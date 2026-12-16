@@ -74,6 +74,11 @@ function AulaPage() {
   const [prepLogo, setPrepLogo] = useState('');
   const [prepGratuito, setPrepGratuito] = useState(false);
 
+  const [shortcutOsd, setShortcutOsd] = useState(null);
+  const shortcutOsdTimerRef = useRef(null);
+  const lastVolumeRef = useRef(100);
+  const keydownActionsRef = useRef({});
+
   const timerRef = useRef(null);
   const progressIntervalRef = useRef(null);
   const playerInstanceRef = useRef(null);
@@ -937,6 +942,9 @@ function AulaPage() {
               }
               
               setIsPlaying(true);
+              if (document.activeElement?.tagName === 'IFRAME') {
+                window.focus();
+              }
               // Cancela timer de navegação automática se o usuário retomou a reprodução
               if (videoEndTimeoutRef.current) { clearTimeout(videoEndTimeoutRef.current); videoEndTimeoutRef.current = null; }
               const currentDur = event.target.getDuration();
@@ -953,6 +961,9 @@ function AulaPage() {
               if (event.data === window.YT.PlayerState.PAUSED || event.data === -1 || event.data === window.YT.PlayerState.BUFFERING) {
                 if (event.data === window.YT.PlayerState.PAUSED) {
                   setIsPlaying(false);
+                  if (document.activeElement?.tagName === 'IFRAME') {
+                    window.focus();
+                  }
                   const pTime = typeof event.target.getCurrentTime === 'function' ? event.target.getCurrentTime() : 0;
                   if (pTime > 0 && salvarProgressoRef.current) {
                     // Se o vídeo pausou muito perto do fim (<=2s), marca como concluída
@@ -1140,30 +1151,62 @@ function AulaPage() {
     }
   }, [volume, player, playerReady]);
 
+  const mostrarShortcutOsd = (texto) => {
+    setShortcutOsd(texto);
+    if (shortcutOsdTimerRef.current) clearTimeout(shortcutOsdTimerRef.current);
+    shortcutOsdTimerRef.current = setTimeout(() => {
+      setShortcutOsd(null);
+    }, 900);
+  };
+
+  const getSafeDuration = () => {
+    const playerDur = player && typeof player.getDuration === 'function' ? player.getDuration() : 0;
+    return duracaoRef.current || duracao || playerDur || 0;
+  };
+
   // Botão Play/Pause unificado
-  const togglePlayPause = () => {
+  const togglePlayPause = (fromKeyboard = false) => {
     if (!player || typeof player.pauseVideo !== 'function') return;
     if (isPlaying) {
       player.pauseVideo();
+      if (fromKeyboard === true) mostrarShortcutOsd('⏸ Pausado');
     } else {
       player.playVideo();
+      if (fromKeyboard === true) mostrarShortcutOsd('▶ Reproduzindo');
     }
   };
 
-  const handleBackward = () => {
-    if (!player || typeof player.getCurrentTime !== 'function') return;
-    const novoTempo = Math.max(0, player.getCurrentTime() - 10);
+  const seekBySeconds = (deltaSeconds, showOsd = false) => {
+    if (!player || typeof player.getCurrentTime !== 'function' || typeof player.seekTo !== 'function') return;
+    const dur = getSafeDuration();
+    const atual = player.getCurrentTime() || 0;
+    const novoTempo = dur > 0
+      ? Math.max(0, Math.min(dur, atual + deltaSeconds))
+      : Math.max(0, atual + deltaSeconds);
     player.seekTo(novoTempo, true);
     setTempoAtual(novoTempo);
     salvarProgresso(novoTempo, true);
+    if (showOsd === true) {
+      mostrarShortcutOsd(deltaSeconds < 0 ? `⏪ ${deltaSeconds}s` : `⏩ +${deltaSeconds}s`);
+    }
+  };
+
+  const seekToTime = (targetTime, osdLabel) => {
+    if (!player || typeof player.seekTo !== 'function') return;
+    const dur = getSafeDuration();
+    const clamped = dur > 0 ? Math.max(0, Math.min(dur, targetTime)) : Math.max(0, targetTime);
+    player.seekTo(clamped, true);
+    setTempoAtual(clamped);
+    salvarProgresso(clamped, true);
+    if (osdLabel) mostrarShortcutOsd(osdLabel);
+  };
+
+  const handleBackward = () => {
+    seekBySeconds(-10, true);
   };
 
   const handleForward = () => {
-    if (!player || typeof player.getCurrentTime !== 'function') return;
-    const novoTempo = Math.min(duracao, player.getCurrentTime() + 10);
-    player.seekTo(novoTempo, true);
-    setTempoAtual(novoTempo);
-    salvarProgresso(novoTempo, true);
+    seekBySeconds(10, true);
   };
 
   const handleSeekStart = () => {
@@ -1176,7 +1219,10 @@ function AulaPage() {
     setTempoAtual(novoTempo);
   };
 
-  const handleSeekEnd = () => {
+  const handleSeekEnd = (e) => {
+    if (e?.currentTarget?.blur) {
+      e.currentTarget.blur();
+    }
     if (player && typeof player.seekTo === 'function') {
       player.seekTo(tempoAtual, true);
       salvarProgresso(tempoAtual, true);
@@ -1207,19 +1253,42 @@ function AulaPage() {
   };
 
   const handleVolumeChange = (e) => {
-    const newVolume = parseInt(e.target.value);
+    const newVolume = parseInt(e.target.value, 10);
+    if (newVolume > 0) {
+      lastVolumeRef.current = newVolume;
+      if (player && typeof player.unMute === 'function') {
+        try { player.unMute(); } catch (_) {}
+      }
+    } else if (player && typeof player.mute === 'function') {
+      try { player.mute(); } catch (_) {}
+    }
     setVolume(newVolume);
-    if (newVolume === 0) setMuted(true);
-    else setMuted(false);
+    setMuted(newVolume === 0);
   };
 
-  const handleMute = () => {
-    if (muted) {
-      setVolume(100);
+  const handleMute = (showOsd = false) => {
+    if (muted || volume === 0) {
+      const restoreVol = lastVolumeRef.current > 0 ? lastVolumeRef.current : 100;
+      if (player && typeof player.unMute === 'function') {
+        try { player.unMute(); } catch (_) {}
+      }
+      if (player && typeof player.setVolume === 'function') {
+        try { player.setVolume(restoreVol); } catch (_) {}
+      }
+      setVolume(restoreVol);
       setMuted(false);
+      if (showOsd === true) mostrarShortcutOsd(`🔊 ${restoreVol}%`);
     } else {
+      lastVolumeRef.current = volume;
+      if (player && typeof player.mute === 'function') {
+        try { player.mute(); } catch (_) {}
+      }
+      if (player && typeof player.setVolume === 'function') {
+        try { player.setVolume(0); } catch (_) {}
+      }
       setVolume(0);
       setMuted(true);
+      if (showOsd === true) mostrarShortcutOsd('🔇 Mudo');
     }
   };
 
@@ -1333,93 +1402,184 @@ function AulaPage() {
 
   useEffect(() => {
     const handleKeyDown = (e) => {
+      // Não intercepta atalhos do navegador/SO (Ctrl+F, Ctrl+C, Alt+Seta, Cmd+R, etc.)
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
       const activeEl = document.activeElement;
+      const isRangeOrNonTextInput =
+        activeEl?.tagName === 'INPUT' &&
+        ['range', 'button', 'checkbox', 'radio', 'submit', 'reset'].includes(
+          (activeEl.type || 'text').toLowerCase()
+        );
       if (
         activeEl &&
-        (activeEl.tagName === 'INPUT' ||
+        ((activeEl.tagName === 'INPUT' && !isRangeOrNonTextInput) ||
           activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
           activeEl.isContentEditable)
       ) {
         return;
       }
 
+      const a = keydownActionsRef.current;
+      const key = e.code === 'Space' ? ' ' : e.key;
+      const lowerKey = (key || '').toLowerCase();
+
+      // Shift + N (próxima aula) / Shift + P (aula anterior)
+      if (e.shiftKey && lowerKey === 'n') {
+        e.preventDefault();
+        e.stopPropagation();
+        irParaProximaAulaRef.current?.();
+        return;
+      }
+      if (e.shiftKey && lowerKey === 'p') {
+        e.preventDefault();
+        e.stopPropagation();
+        irParaAulaAnteriorRef.current?.();
+        return;
+      }
+
+      // Velocidade: < diminuir / > aumentar
+      if (key === '<' || key === '>') {
+        e.preventDefault();
+        e.stopPropagation();
+        const idx = a.velocidades.indexOf(a.velocidade);
+        const curIdx = idx === -1 ? a.velocidades.indexOf(1) : idx;
+        const nextIdx =
+          key === '<'
+            ? Math.max(0, curIdx - 1)
+            : Math.min(a.velocidades.length - 1, curIdx + 1);
+        const novaVel = a.velocidades[nextIdx];
+        a.mudarVelocidade(novaVel);
+        a.mostrarShortcutOsd(`⚡ ${novaVel}x`);
+        return;
+      }
+
+      // Teclas 0 a 9: ir para 0%..90% do vídeo
+      if (!e.shiftKey && key >= '0' && key <= '9') {
+        e.preventDefault();
+        e.stopPropagation();
+        const pct = parseInt(key, 10) * 10;
+        const dur = a.getSafeDuration();
+        if (dur > 0) {
+          a.seekToTime((pct / 100) * dur, `🎯 ${pct}%`);
+        }
+        return;
+      }
+
       // Atalhos idênticos ao YouTube
-      switch (e.key) {
-        case 'ArrowLeft': // ← volta 5 segundos
+      switch (lowerKey) {
+        case 'arrowleft': // ← volta 5 segundos
           e.preventDefault();
-          if (player && typeof player.getCurrentTime === 'function') {
-            const t = Math.max(0, player.getCurrentTime() - 5);
-            player.seekTo(t, true);
-            setTempoAtual(t);
-          }
+          e.stopPropagation();
+          a.seekBySeconds(-5, true);
           break;
-        case 'ArrowRight': // → avança 5 segundos
+        case 'arrowright': // → avança 5 segundos
           e.preventDefault();
-          if (player && typeof player.getCurrentTime === 'function') {
-            const t = Math.min(duracao, player.getCurrentTime() + 5);
-            player.seekTo(t, true);
-            setTempoAtual(t);
-          }
+          e.stopPropagation();
+          a.seekBySeconds(5, true);
           break;
         case 'j': // J → volta 10 segundos
-        case 'J':
           e.preventDefault();
-          handleBackward();
+          e.stopPropagation();
+          a.handleBackward();
           break;
         case 'l': // L → avança 10 segundos
-        case 'L':
           e.preventDefault();
-          handleForward();
+          e.stopPropagation();
+          a.handleForward();
           break;
         case 'k': // K → play/pause
-        case 'K':
-        case ' ':  // Espaço → play/pause
+        case ' ': // Espaço → play/pause
           e.preventDefault();
-          togglePlayPause();
+          e.stopPropagation();
+          a.togglePlayPause(true);
           break;
         case 'm': // M → mudo
-        case 'M':
           e.preventDefault();
-          handleMute();
+          e.stopPropagation();
+          a.handleMute(true);
           break;
-        case 'ArrowUp': // ↑ volume +10%
+        case 'arrowup': { // ↑ volume +10%
           e.preventDefault();
-          if (player && typeof player.getVolume === 'function') {
-            const vol = Math.min(100, player.getVolume() + 10);
-            player.setVolume(vol);
-            setVolume(vol);
-            if (vol > 0) setMuted(false);
+          e.stopPropagation();
+          const currentVol =
+            a.player && typeof a.player.getVolume === 'function'
+              ? a.player.getVolume()
+              : a.volume;
+          const vol = Math.min(100, Math.round((currentVol || 0) + 10));
+          if (a.player && typeof a.player.unMute === 'function') {
+            try { a.player.unMute(); } catch (_) {}
+          }
+          if (a.player && typeof a.player.setVolume === 'function') {
+            try { a.player.setVolume(vol); } catch (_) {}
+          }
+          if (vol > 0) lastVolumeRef.current = vol;
+          a.setVolume(vol);
+          if (vol > 0) a.setMuted(false);
+          a.mostrarShortcutOsd(`🔊 ${vol}%`);
+          break;
+        }
+        case 'arrowdown': { // ↓ volume -10%
+          e.preventDefault();
+          e.stopPropagation();
+          const currentVol =
+            a.player && typeof a.player.getVolume === 'function'
+              ? a.player.getVolume()
+              : a.volume;
+          const vol = Math.max(0, Math.round((currentVol || 0) - 10));
+          if (vol === 0 && a.player && typeof a.player.mute === 'function') {
+            try { a.player.mute(); } catch (_) {}
+          }
+          if (a.player && typeof a.player.setVolume === 'function') {
+            try { a.player.setVolume(vol); } catch (_) {}
+          }
+          a.setVolume(vol);
+          a.setMuted(vol === 0);
+          a.mostrarShortcutOsd(vol === 0 ? '🔇 Mudo' : `🔊 ${vol}%`);
+          break;
+        }
+        case 'home':
+          e.preventDefault();
+          e.stopPropagation();
+          a.seekToTime(0, '⏮ Início');
+          break;
+        case 'end': {
+          e.preventDefault();
+          e.stopPropagation();
+          const dur = a.getSafeDuration();
+          if (dur > 0) {
+            a.seekToTime(Math.max(0, dur - 2), '⏭ Fim');
           }
           break;
-        case 'ArrowDown': // ↓ volume -10%
-          e.preventDefault();
-          if (player && typeof player.getVolume === 'function') {
-            const vol = Math.max(0, player.getVolume() - 10);
-            player.setVolume(vol);
-            setVolume(vol);
-            if (vol === 0) setMuted(true);
-          }
-          break;
+        }
         case 'f': // F → tela cheia / sair tela cheia
-        case 'F':
           e.preventDefault();
-          if (isFullscreen) sairTelaCheia();
-          else entrarTelaCheia();
+          e.stopPropagation();
+          if (a.isFullscreen || a.iosFullscreen) {
+            if (a.isFullscreen) a.sairTelaCheia();
+            if (a.iosFullscreen) a.setIosFullscreen(false);
+            a.mostrarShortcutOsd('🗗 Sair da tela cheia');
+          } else {
+            a.entrarTelaCheia();
+            a.mostrarShortcutOsd('⛶ Tela cheia');
+          }
           break;
-        case 'Escape':
-          if (isFullscreen) sairTelaCheia();
-          if (iosFullscreen) setIosFullscreen(false);
+        case 'escape':
+          if (a.isFullscreen) a.sairTelaCheia();
+          if (a.iosFullscreen) a.setIosFullscreen(false);
           break;
         default:
           break;
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      if (shortcutOsdTimerRef.current) clearTimeout(shortcutOsdTimerRef.current);
     };
-  }, [player, playerReady, isPlaying, duracao, isFullscreen, iosFullscreen]);
+  }, []);
 
   const entrarTelaCheia = () => {
     const elem = containerRef.current;
@@ -1434,6 +1594,30 @@ function AulaPage() {
     else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
     setIsFullscreen(false);
     setShowControls(true);
+  };
+
+  keydownActionsRef.current = {
+    player,
+    isPlaying,
+    volume,
+    velocidade,
+    velocidades,
+    isFullscreen,
+    iosFullscreen,
+    togglePlayPause,
+    seekBySeconds,
+    seekToTime,
+    handleBackward,
+    handleForward,
+    handleMute,
+    mudarVelocidade,
+    getSafeDuration,
+    mostrarShortcutOsd,
+    setVolume,
+    setMuted,
+    entrarTelaCheia,
+    sairTelaCheia,
+    setIosFullscreen,
   };
 
   const handleMouseMove = () => {
@@ -2008,7 +2192,7 @@ function AulaPage() {
               <div 
                 style={{
                   ...styles.blockFull,
-                  pointerEvents: isPlaying ? 'auto' : 'none'
+                  pointerEvents: (!isIOS && playerReady) ? 'auto' : (isPlaying ? 'auto' : 'none')
                 }} 
                 onClick={togglePlayPause}
                 onDoubleClick={() => {
@@ -2019,6 +2203,12 @@ function AulaPage() {
                   }
                 }}
               ></div>
+
+              {shortcutOsd && (
+                <div style={styles.shortcutOsdPill}>
+                  {shortcutOsd}
+                </div>
+              )}
               
               {/* Overlay de Controles Moderno */}
               <div 
@@ -2032,7 +2222,7 @@ function AulaPage() {
                 <div 
                   style={{
                     ...styles.centerPlayButton, 
-                    pointerEvents: isPlaying ? 'auto' : 'none'
+                    pointerEvents: (!isIOS && playerReady) ? 'auto' : (isPlaying ? 'auto' : 'none')
                   }} 
                   onClick={togglePlayPause}
                 >
@@ -2193,7 +2383,16 @@ function AulaPage() {
                           width: isVolumeHovered ? '80px' : '0px',
                           opacity: isVolumeHovered ? 1 : 0
                         }}>
-                          <input type="range" min="0" max="100" value={volume} onChange={handleVolumeChange} style={styles.modernVolumeSlider} />
+                          <input
+                            type="range"
+                            min="0"
+                            max="100"
+                            value={volume}
+                            onChange={handleVolumeChange}
+                            onMouseUp={(e) => e.currentTarget.blur()}
+                            onTouchEnd={(e) => e.currentTarget.blur()}
+                            style={styles.modernVolumeSlider}
+                          />
                         </div>
                       </div>
 
@@ -2844,6 +3043,25 @@ const styles = {
     backgroundColor: 'transparent',
     zIndex: 14, // Fica entre o vídeo e os controles
     cursor: 'pointer'
+  },
+  shortcutOsdPill: {
+    position: 'absolute',
+    top: '20px',
+    left: '50%',
+    transform: 'translateX(-50%)',
+    backgroundColor: 'rgba(15, 15, 15, 0.85)',
+    color: '#FFF',
+    padding: '8px 16px',
+    borderRadius: '20px',
+    fontSize: '14px',
+    fontWeight: '600',
+    letterSpacing: '0.3px',
+    border: '1px solid rgba(255, 255, 255, 0.14)',
+    boxShadow: '0 4px 16px rgba(0, 0, 0, 0.45)',
+    zIndex: 25,
+    pointerEvents: 'none',
+    userSelect: 'none',
+    whiteSpace: 'nowrap',
   },
   
   // Novos Estilos Premium
